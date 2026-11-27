@@ -1,0 +1,1236 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a192f" />
+  <meta name="description" content="SIKOREKSI — Aplikasi Pemeriksaan Hasil Ulangan Siswa Berbasis Kertas (6 Tipe Soal, OMR Bulatan/Silang/Centang), 100% offline tanpa akun & tanpa API key." />
+  <title>SIKOREKSI — Aplikasi Pemeriksaan Hasil Ulangan Siswa</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container no-print" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Confirm Modal -->
+  <div id="custom-modal" class="modal-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="brand-lockup">
+          <span class="kpi-icon kpi-icon-navy" data-icon="info"></span>
+          <h3 id="modal-title" class="sub-title">Konfirmasi</h3>
+        </div>
+      </div>
+      <p id="modal-message" class="section-subtitle">Apakah Anda yakin?</p>
+      <div class="modal-actions">
+        <button type="button" id="modal-cancel" class="btn btn-ghost">Batal</button>
+        <button type="button" id="modal-confirm" class="btn btn-navy">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manual Student Entry Modal -->
+  <div id="manual-entry-modal" class="modal-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="manual-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="manual-modal-title" class="sub-title">Tambah Lembar Jawaban Manual</h3>
+        <button type="button" id="btn-close-manual-modal" class="icon-btn icon-btn-light" aria-label="Tutup dialog" data-icon="close"></button>
+      </div>
+      <form id="form-manual-entry" class="form-grid" style="grid-template-columns: 1fr; margin-top: 0;">
+        <div class="field">
+          <label class="field-label" for="manual-name">Nama Siswa *</label>
+          <input type="text" id="manual-name" class="field-input" placeholder="Nama lengkap siswa" required />
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <div class="field">
+            <label class="field-label" for="manual-id">No. Peserta</label>
+            <input type="text" id="manual-id" class="field-input" placeholder="001" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="manual-class">Kelas</label>
+            <input type="text" id="manual-class" class="field-input" placeholder="XI MIPA 1" />
+          </div>
+        </div>
+        <p class="section-subtitle">Setelah dibuat, Anda dapat langsung mengisi jawaban semua tipe soal pada tab <strong>Pemeriksaan Otomatis</strong>.</p>
+        <div class="modal-actions" style="margin-top: 6px;">
+          <button type="button" id="btn-cancel-manual-modal" class="btn btn-ghost">Batal</button>
+          <button type="submit" class="btn btn-primary">Buat Lembar Siswa</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Interactive 4-Corner OMR Calibration Modal -->
+  <div id="omr-calibration-modal" class="modal-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="cal-modal-title">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-head">
+        <div>
+          <h3 id="cal-modal-title" class="sub-title"><span data-icon="grid"></span> Kalibrasi Grid OMR (4 Sudut)</h3>
+          <p class="section-subtitle">Geser 4 titik hijau (KA, KN, BN, BA) tepat ke 4 sudut kotak pilihan jawaban pada foto.</p>
+        </div>
+        <button type="button" id="btn-close-cal-modal" class="icon-btn icon-btn-light" aria-label="Tutup kalibrasi" data-icon="close"></button>
+      </div>
+      <div class="calibration-wrap">
+        <canvas id="calibration-canvas"></canvas>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="btn-reset-cal-corners" class="btn btn-secondary">Reset Sudut</button>
+        <button type="button" id="btn-cancel-cal" class="btn btn-ghost">Batal</button>
+        <button type="button" id="btn-apply-cal" class="btn btn-primary"><span data-icon="sparkles"></span> Terapkan &amp; Baca OMR</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Drawer Backdrop -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden no-print" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Mobile Sticky Header -->
+    <header class="mobile-header no-print">
+      <div class="brand-lockup">
+        <span class="brand-badge" data-icon="brand" data-icon-class="icon-lg"></span>
+        <div style="min-width: 0;">
+          <h1 class="brand-title">SIKOREKSI</h1>
+          <p class="brand-sub">Koreksi LJK &amp; Esai Offline</p>
+        </div>
+      </div>
+      <div class="mobile-header-actions">
+        <span id="mobile-net-pill" class="net-pill" title="Status koneksi">
+          <span data-icon="wifi" data-icon-class="icon-sm"></span>
+          <span id="mobile-net-text">Lokal Siap</span>
+        </span>
+        <button type="button" id="mobile-menu-btn" class="icon-btn" aria-label="Buka menu navigasi" aria-expanded="false" data-icon="menu" data-icon-class="icon-lg"></button>
+      </div>
+    </header>
+
+    <!-- Desktop Sidebar & Mobile Slide-Out Drawer -->
+    <aside id="sidebar" class="sidebar no-print" aria-label="Navigasi Utama SIKOREKSI">
+      <div class="sidebar-head">
+        <div class="brand-lockup">
+          <span class="brand-badge" data-icon="checkDouble" data-icon-class="icon-lg"></span>
+          <div>
+            <div class="brand-title">SIKOREKSI</div>
+            <div class="brand-sub" style="color: var(--emerald-400);">Evaluasi Berbasis Kertas</div>
+          </div>
+        </div>
+        <button type="button" id="close-sidebar-btn" class="icon-btn" aria-label="Tutup menu" data-icon="close"></button>
+      </div>
+
+      <nav class="sidebar-nav" id="nav-menu">
+        <button type="button" data-tab="dashboard" class="nav-item is-active" aria-current="page">
+          <span class="nav-item-main"><span data-icon="dashboard"></span><span>Dashboard</span></span>
+        </button>
+        <button type="button" data-tab="data-ujian" class="nav-item">
+          <span class="nav-item-main"><span data-icon="school"></span><span>Ujian &amp; Draf</span></span>
+        </button>
+        <button type="button" data-tab="kunci-jawaban" class="nav-item">
+          <span class="nav-item-main"><span data-icon="key"></span><span>Kunci &amp; LJK Live</span></span>
+        </button>
+        <button type="button" data-tab="scan-jawaban" class="nav-item">
+          <span class="nav-item-main"><span data-icon="camera"></span><span>Scan Jawaban Siswa</span></span>
+        </button>
+        <button type="button" data-tab="pemeriksaan" class="nav-item">
+          <span class="nav-item-main"><span data-icon="sparkles"></span><span>Pemeriksaan Otomatis</span></span>
+          <span id="badge-unverified" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" data-tab="hasil-nilai" class="nav-item">
+          <span class="nav-item-main"><span data-icon="table"></span><span>Hasil Nilai</span></span>
+        </button>
+        <button type="button" data-tab="analisis-soal" class="nav-item">
+          <span class="nav-item-main"><span data-icon="analysis"></span><span>Analisis Soal</span></span>
+        </button>
+        <button type="button" data-tab="laporan" class="nav-item">
+          <span class="nav-item-main"><span data-icon="print"></span><span>Laporan &amp; Ekspor</span></span>
+        </button>
+        <button type="button" data-tab="pengaturan" class="nav-item">
+          <span class="nav-item-main"><span data-icon="settings"></span><span>Pengaturan</span></span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-status-row">
+          <span>Penyimpanan Lokal:</span>
+          <span class="status-dot-label">
+            <span class="status-dot"></span>
+            <span id="sidebar-storage-label">Aktif</span>
+          </span>
+        </div>
+        <div class="sidebar-status-row">
+          <span>Mode Kerja:</span>
+          <span id="sidebar-net-label" style="color: var(--emerald-400); font-weight: 700;">100% Lokal</span>
+        </div>
+        <p class="sidebar-exam-info" id="sidebar-exam-info">Belum ada data ujian</p>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+
+      <!-- ========================================== -->
+      <!-- 1. TAB DASHBOARD                           -->
+      <!-- ========================================== -->
+      <section id="tab-dashboard" class="tab-section">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <span class="section-tag">Ringkasan Evaluasi</span>
+              <h2 class="section-title" id="dash-exam-title" style="margin-top: 8px;">SIKOREKSI — Pemeriksaan Hasil Ulangan</h2>
+              <p class="section-subtitle" id="dash-exam-subtitle">Lengkapi Ujian &amp; Draf serta Kunci Jawaban untuk memulai pemeriksaan.</p>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-dash-detail" class="btn btn-secondary">
+                <span data-icon="eye"></span> Detail Draf
+              </button>
+              <button type="button" id="btn-dash-scan" class="btn btn-primary">
+                <span data-icon="camera"></span> Mulai Scan LJK
+              </button>
+              <button type="button" id="btn-load-sample" class="btn btn-secondary">
+                <span data-icon="database"></span> Muat Data Simulasi
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4 KPI Cards -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Siswa Diperiksa</span>
+              <span class="kpi-icon kpi-icon-navy" data-icon="users"></span>
+            </div>
+            <div class="kpi-value-row tabular">
+              <span class="kpi-value" id="kpi-total">0</span>
+              <span class="kpi-meta" id="kpi-target">/ 32 peserta</span>
+            </div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Ketuntasan (KKTP: <span id="kpi-kktp">75</span>)</span>
+              <span class="kpi-icon kpi-icon-emerald" data-icon="checkCircle"></span>
+            </div>
+            <div class="kpi-value-row tabular">
+              <span class="kpi-value kpi-value-emerald" id="kpi-pass-pct">0%</span>
+              <span class="kpi-meta">(<span id="kpi-pass-count">0</span> Tuntas, <span id="kpi-fail-count" class="text-rose" style="font-weight: 700;">0</span> Belum)</span>
+            </div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Rata-Rata Kelas</span>
+              <span class="kpi-icon kpi-icon-blue" data-icon="analysis"></span>
+            </div>
+            <div class="kpi-value-row tabular">
+              <span class="kpi-value" id="kpi-avg">0.0</span>
+              <span class="kpi-meta">skala 100</span>
+            </div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Rentang Nilai</span>
+              <span class="kpi-icon kpi-icon-amber" data-icon="trophy"></span>
+            </div>
+            <div class="kpi-split tabular">
+              <div>
+                <span class="kpi-meta" style="display: block;">Tertinggi</span>
+                <strong class="kpi-value kpi-value-emerald" style="font-size: 1.3rem;" id="kpi-max">0</strong>
+              </div>
+              <div class="kpi-divider"></div>
+              <div>
+                <span class="kpi-meta" style="display: block;">Terendah</span>
+                <strong class="kpi-value kpi-value-rose" style="font-size: 1.3rem;" id="kpi-min">0</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chart & Workflow Status -->
+        <div class="dashboard-lower">
+          <div class="card">
+            <h3 class="sub-title"><span data-icon="barChart" style="color: var(--emerald-600);"></span> Grafik Distribusi Nilai Siswa</h3>
+            <div class="chart-box">
+              <canvas id="scoreDistributionChart" aria-label="Grafik batang distribusi nilai siswa"></canvas>
+            </div>
+          </div>
+
+          <div class="card" style="display: flex; flex-direction: column; justify-content: space-between;">
+            <div>
+              <h3 class="sub-title"><span data-icon="clipboard"></span> Status Alur Kerja</h3>
+              <ul class="checklist">
+                <li class="checklist-item">
+                  <span>1. Identitas Ujian</span>
+                  <span id="status-step-1" class="badge badge-amber">Belum Lengkap</span>
+                </li>
+                <li class="checklist-item">
+                  <span>2. Kunci 6 Tipe Soal</span>
+                  <span id="status-step-2" class="badge badge-amber">0 Soal</span>
+                </li>
+                <li class="checklist-item">
+                  <span>3. Lembar Terverifikasi</span>
+                  <span id="status-step-3" class="badge badge-slate">0 / 0 Lembar</span>
+                </li>
+              </ul>
+            </div>
+            <div class="callout-navy">
+              <strong><span data-icon="shield" data-icon-class="icon-sm"></span> OMR Multi-Tanda &amp; Verifikasi Guru</strong>
+              Mendukung bulatan terhitamkan, tanda silang (×), dan checklist (✓) secara offline. Semua hasil tetap diverifikasi guru sebelum masuk daftar nilai resmi.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- 2. TAB UJIAN & DRAF (LIST + DETAIL + EDIT) -->
+      <!-- ========================================== -->
+      <section id="tab-data-ujian" class="tab-section hidden">
+        <!-- View A: Daftar Multi-Ujian & Draf -->
+        <div id="exam-list-view" class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-title"><span data-icon="school"></span> 1. Daftar Ujian &amp; Draf</h2>
+              <p class="section-subtitle">Kelola beberapa draf ujian sekaligus. Draf yang belum dipindai dapat diedit ulang kapan saja dari halaman detail.</p>
+            </div>
+            <button type="button" id="btn-new-draft" class="btn btn-primary">
+              <span data-icon="plus"></span> Buat Draf Ujian Baru
+            </button>
+          </div>
+          <div id="exam-drafts-grid" class="draft-list-grid"></div>
+        </div>
+
+        <!-- View B: Halaman Detail Ujian / Draf -->
+        <div id="exam-detail-view" class="hidden" style="display: flex; flex-direction: column; gap: 16px;">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="btn-row" style="margin-bottom: 6px;">
+                  <button type="button" id="btn-detail-back" class="btn btn-ghost btn-sm">
+                    <span data-icon="chevronLeft" data-icon-class="icon-sm"></span> Daftar Ujian
+                  </button>
+                  <span id="detail-status-badge" class="badge badge-amber">Draf — Belum Dipindai</span>
+                </div>
+                <h2 class="section-title" id="detail-exam-title">Detail Ujian</h2>
+                <p class="section-subtitle" id="detail-exam-subtitle">-</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="btn-detail-edit" class="btn btn-primary">
+                  <span data-icon="pen"></span> Edit
+                </button>
+                <button type="button" id="btn-detail-duplicate" class="btn btn-secondary">
+                  <span data-icon="copy"></span> Duplikat Draf
+                </button>
+                <button type="button" id="btn-detail-scan" class="btn btn-navy">
+                  <span data-icon="camera"></span> Mulai Scan
+                </button>
+                <button type="button" id="btn-detail-print-ljk" class="btn btn-secondary">
+                  <span data-icon="print"></span> Cetak LJK
+                </button>
+              </div>
+            </div>
+
+            <div id="detail-lock-notice" class="lock-banner hidden" style="margin-top: 14px;">
+              <div>
+                <strong><span data-icon="lock" data-icon-class="icon-sm"></span> Struktur Draf Terkunci</strong>
+                <p style="margin-top: 2px;">Ujian ini sudah memiliki lembar jawaban terunggah/terpindai. Untuk mengubah susunan soal/LJK tanpa merusak data scan, gunakan tombol <strong>Duplikat Draf</strong>.</p>
+              </div>
+            </div>
+
+            <div id="detail-meta-grid" class="detail-meta-grid"></div>
+
+            <div style="margin-top: 16px;">
+              <h3 class="sub-title" style="margin-bottom: 10px;">Komposisi 6 Tipe Soal &amp; Pengaturan LJK</h3>
+              <div class="table-scroll">
+                <table class="data-table data-table-light tabular">
+                  <thead>
+                    <tr>
+                      <th>Tipe Soal</th>
+                      <th class="text-center">Jumlah</th>
+                      <th class="text-center">Pengaturan</th>
+                      <th class="text-center">Subtotal Skor</th>
+                    </tr>
+                  </thead>
+                  <tbody id="detail-types-tbody"></tbody>
+                </table>
+              </div>
+              <p id="detail-total-summary" class="section-subtitle tabular" style="margin-top: 10px; font-weight: 700; color: var(--navy-900);"></p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="sub-title" style="margin-bottom: 12px;"><span data-icon="grid" style="color: var(--emerald-600);"></span> Pratinjau Lembar Jawaban (LJK)</h3>
+            <div id="detail-ljk-preview" class="live-ljk-viewport"></div>
+          </div>
+        </div>
+
+        <!-- View C: Editor Identitas Draf -->
+        <div id="exam-editor-view" class="card hidden">
+          <div class="card-head card-head-divider">
+            <div>
+              <h2 class="section-title" id="exam-editor-heading"><span data-icon="school"></span> Edit Identitas Draf Ujian</h2>
+              <p class="section-subtitle">Lengkapi identitas sekolah, guru, dan ujian lalu lanjutkan ke pengaturan 6 tipe soal &amp; Pratinjau LJK Live.</p>
+            </div>
+            <button type="button" id="btn-editor-cancel" class="btn btn-ghost btn-sm">Kembali ke Detail</button>
+          </div>
+
+          <form id="form-exam-info" class="form-grid" novalidate>
+            <div class="field">
+              <label class="field-label" for="exam-school">Nama Sekolah *</label>
+              <input type="text" id="exam-school" class="field-input" required placeholder="Contoh: SMA Negeri 1 Nusantara" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="exam-teacher">Nama Guru *</label>
+              <input type="text" id="exam-teacher" class="field-input" required placeholder="Contoh: Budi Santoso, S.Pd., M.Pd." />
+            </div>
+            <div class="field">
+              <label class="field-label" for="exam-subject">Mata Pelajaran *</label>
+              <input type="text" id="exam-subject" class="field-input" required placeholder="Contoh: Matematika Wajib" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="exam-class">Kelas / Fase *</label>
+              <input type="text" id="exam-class" class="field-input" required placeholder="Contoh: XI IPA 1 / Fase F" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="exam-semester">Semester</label>
+              <select id="exam-semester" class="field-select">
+                <option value="Ganjil">Ganjil (1)</option>
+                <option value="Genap">Genap (2)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="exam-year">Tahun Pelajaran</label>
+              <input type="text" id="exam-year" class="field-input" value="2026/2027" placeholder="2026/2027" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="exam-type">Jenis Penilaian</label>
+              <select id="exam-type" class="field-select">
+                <option value="Penilaian Harian (PH)">Penilaian Harian (PH)</option>
+                <option value="Sumatif Tengah Semester (STS)">Sumatif Tengah Semester (STS)</option>
+                <option value="Sumatif Akhir Semester (SAS)">Sumatif Akhir Semester (SAS)</option>
+                <option value="Asesmen Sumatif Akhir Jenjang">Asesmen Sumatif Akhir Jenjang</option>
+                <option value="Try Out / Simulasi Ujian">Try Out / Simulasi Ujian</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="exam-students-count">Jumlah Peserta Didik</label>
+              <input type="number" id="exam-students-count" class="field-input tabular" min="1" max="500" value="32" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="exam-date">Tanggal Pemeriksaan</label>
+              <input type="date" id="exam-date" class="field-input" />
+            </div>
+            <div id="exam-form-error" class="field-error hidden" style="grid-column: 1 / -1;" role="alert"></div>
+            <div class="btn-row" style="grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--slate-100); justify-content: flex-end;">
+              <button type="submit" class="btn btn-navy"><span data-icon="save"></span> Simpan Identitas</button>
+              <button type="button" id="btn-save-and-to-key" class="btn btn-primary"><span data-icon="key"></span> Simpan &amp; Atur Soal / LJK Live</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- 3. TAB KUNCI JAWABAN & PRATINJAU LJK LIVE  -->
+      <!-- ========================================== -->
+      <section id="tab-kunci-jawaban" class="tab-section hidden">
+        <div id="key-locked-banner" class="lock-banner hidden">
+          <div>
+            <strong><span data-icon="lock" data-icon-class="icon-sm"></span> Ujian Sudah Memiliki Lembar Terpindai</strong>
+            <p style="margin-top: 2px;">Editor struktur soal dikunci agar tidak merusak hasil pemindaian yang ada. Buat salinan draf baru jika ingin mengubah struktur LJK.</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-locked-to-detail" class="btn btn-secondary btn-sm">Lihat Detail</button>
+            <button type="button" id="btn-locked-duplicate" class="btn btn-navy btn-sm"><span data-icon="copy" data-icon-class="icon-sm"></span> Duplikat Draf</button>
+          </div>
+        </div>
+
+        <div class="key-editor-layout">
+          <!-- Left: 6-Type Editor + Validation -->
+          <div class="key-editor-main" id="key-editor-fieldset">
+            <!-- Global Settings -->
+            <div class="card">
+              <div class="card-head card-head-divider">
+                <div>
+                  <h2 class="section-title"><span data-icon="key"></span> 2. Pengaturan Soal, Kunci, Rubrik &amp; LJK</h2>
+                  <p class="section-subtitle">Atur 6 tipe soal, bobot, jumlah opsi, bentuk kotak LJK, dan tinggi kotak essay. Pratinjau LJK diperbarui otomatis.</p>
+                </div>
+                <div class="max-score-pill tabular">
+                  <span>Total Skor Maksimal</span>
+                  <strong id="key-total-max-score">0</strong>
+                </div>
+              </div>
+
+              <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));">
+                <div class="field">
+                  <label class="field-label" for="cfg-kktp">Batas Ketuntasan (KKTP)</label>
+                  <input type="number" id="cfg-kktp" class="field-input tabular" min="0" max="100" value="75" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cfg-ljk-shape">Bentuk Opsi LJK</label>
+                  <select id="cfg-ljk-shape" class="field-select">
+                    <option value="circle">Bulatan (○) — Hitamkan / Silang / Centang</option>
+                    <option value="box">Kotak ([ ]) — Nyaman Silang (×) &amp; Centang (✓)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cfg-mark-style">Deteksi Tanda OMR</label>
+                  <select id="cfg-mark-style" class="field-select">
+                    <option value="auto">Otomatis (Bulatan + Silang × + Centang ✓)</option>
+                    <option value="fill">Fokus Bulatan Terhitamkan</option>
+                    <option value="cross">Fokus Tanda Silang (×)</option>
+                    <option value="check">Fokus Tanda Centang (✓)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cfg-pgk-scoring">Skor PG Kompleks</label>
+                  <select id="cfg-pgk-scoring" class="field-select">
+                    <option value="partial">Proporsional AKM (Parsial)</option>
+                    <option value="exact">Harus Tepat Semua (All-or-Nothing)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cfg-essay-default-height">Tinggi Kotak Essay (Baris)</label>
+                  <div class="inline-input-group">
+                    <input type="number" id="cfg-essay-default-height" class="field-input tabular" min="2" max="15" value="4" />
+                    <button type="button" id="btn-apply-essay-height" class="btn btn-secondary btn-sm">Set Semua</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 6 Question Type Counts & Option Selectors -->
+              <div class="type-counts-grid">
+                <div class="type-count-tile">
+                  <span class="type-count-tile-head">1. Pilihan Ganda (PG)</span>
+                  <div class="type-count-controls">
+                    <input type="number" id="cfg-pg-count" class="field-input tabular" min="0" max="100" value="10" aria-label="Jumlah soal PG" />
+                    <select id="cfg-pg-options" class="field-select" aria-label="Jumlah opsi PG">
+                      <option value="5">5 Opsi (A-E)</option>
+                      <option value="4">4 Opsi (A-D)</option>
+                      <option value="3">3 Opsi (A-C)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="type-count-tile">
+                  <span class="type-count-tile-head">2. PG Kompleks (Multi)</span>
+                  <div class="type-count-controls">
+                    <input type="number" id="cfg-pgk-count" class="field-input tabular" min="0" max="50" value="0" aria-label="Jumlah soal PG Kompleks" />
+                    <select id="cfg-pgk-options" class="field-select" aria-label="Jumlah opsi PG Kompleks">
+                      <option value="6">6 Opsi (A-F)</option>
+                      <option value="5" selected>5 Opsi (A-E)</option>
+                      <option value="4">4 Opsi (A-D)</option>
+                      <option value="3">3 Opsi (A-C)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="type-count-tile">
+                  <span class="type-count-tile-head">3. Benar / Salah</span>
+                  <div class="type-count-controls">
+                    <input type="number" id="cfg-bs-count" class="field-input tabular" min="0" max="50" value="0" aria-label="Jumlah soal Benar Salah" />
+                    <span class="badge badge-slate">Opsi B / S</span>
+                  </div>
+                </div>
+
+                <div class="type-count-tile">
+                  <span class="type-count-tile-head">4. Menjodohkan</span>
+                  <div class="type-count-controls">
+                    <input type="number" id="cfg-jodoh-count" class="field-input tabular" min="0" max="30" value="0" aria-label="Jumlah soal Menjodohkan" />
+                    <select id="cfg-jodoh-options" class="field-select" aria-label="Jumlah pilihan kanan Menjodohkan">
+                      <option value="8">8 Opsi (A-H)</option>
+                      <option value="7">7 Opsi (A-G)</option>
+                      <option value="6">6 Opsi (A-F)</option>
+                      <option value="5" selected>5 Opsi (A-E)</option>
+                      <option value="4">4 Opsi (A-D)</option>
+                      <option value="3">3 Opsi (A-C)</option>
+                      <option value="2">2 Opsi (A-B)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="type-count-tile">
+                  <span class="type-count-tile-head">5. Isian Singkat</span>
+                  <div class="type-count-controls">
+                    <input type="number" id="cfg-isian-count" class="field-input tabular" min="0" max="30" value="0" aria-label="Jumlah soal Isian Singkat" />
+                    <span class="badge badge-slate">Teks</span>
+                  </div>
+                </div>
+
+                <div class="type-count-tile">
+                  <span class="type-count-tile-head">6. Essay / Uraian</span>
+                  <div class="type-count-controls">
+                    <input type="number" id="cfg-essay-count" class="field-input tabular" min="0" max="20" value="2" aria-label="Jumlah soal Essay" />
+                    <span class="badge badge-slate">Rubrik</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="btn-row" style="margin-top: 12px; justify-content: flex-end;">
+                <button type="button" id="btn-apply-all-counts" class="btn btn-navy btn-sm">Terapkan Jumlah &amp; Opsi Soal</button>
+              </div>
+            </div>
+
+            <!-- 6-Type Sub-Tabs & Editors -->
+            <div class="card">
+              <div class="qtype-tabs" role="tablist" aria-label="Tipe Soal">
+                <button type="button" class="qtype-tab is-active" data-qtype="pg" role="tab" aria-selected="true">
+                  PG <span class="qtype-count-pill tabular" id="pill-count-pg">10</span>
+                </button>
+                <button type="button" class="qtype-tab" data-qtype="pgKompleks" role="tab" aria-selected="false">
+                  PG Kompleks <span class="qtype-count-pill tabular" id="pill-count-pgk">0</span>
+                </button>
+                <button type="button" class="qtype-tab" data-qtype="benarSalah" role="tab" aria-selected="false">
+                  Benar/Salah <span class="qtype-count-pill tabular" id="pill-count-bs">0</span>
+                </button>
+                <button type="button" class="qtype-tab" data-qtype="menjodohkan" role="tab" aria-selected="false">
+                  Menjodohkan <span class="qtype-count-pill tabular" id="pill-count-jodoh">0</span>
+                </button>
+                <button type="button" class="qtype-tab" data-qtype="isianSingkat" role="tab" aria-selected="false">
+                  Isian Singkat <span class="qtype-count-pill tabular" id="pill-count-isian">0</span>
+                </button>
+                <button type="button" class="qtype-tab" data-qtype="essay" role="tab" aria-selected="false">
+                  Essay <span class="qtype-count-pill tabular" id="pill-count-essay">2</span>
+                </button>
+              </div>
+
+              <!-- Panel 1: PG -->
+              <div id="panel-type-pg" class="qtype-panel" style="margin-top: 14px;">
+                <div class="card-head">
+                  <h3 class="sub-title"><span data-icon="listOl"></span> Kunci Jawaban Pilihan Ganda</h3>
+                  <div class="btn-row">
+                    <label for="bulk-pg-weight" class="section-subtitle" style="margin: 0;">Bobot default:</label>
+                    <input type="number" id="bulk-pg-weight" class="weight-input tabular" value="1" min="0.5" step="0.5" />
+                    <button type="button" id="btn-bulk-pg-weight" class="btn btn-secondary btn-sm">Set Semua</button>
+                  </div>
+                </div>
+                <div id="pg-key-grid" class="pg-key-grid"></div>
+              </div>
+
+              <!-- Panel 2: PG Kompleks -->
+              <div id="panel-type-pgk" class="qtype-panel hidden" style="margin-top: 14px;">
+                <div class="card-head">
+                  <div>
+                    <h3 class="sub-title"><span data-icon="checkDouble"></span> Kunci PG Kompleks (Pilih &ge; 1 Jawaban Benar)</h3>
+                    <p class="section-subtitle">Ketuk beberapa huruf sekaligus untuk menentukan multi-kunci per nomor.</p>
+                  </div>
+                  <div class="btn-row">
+                    <label for="bulk-pgk-weight" class="section-subtitle" style="margin: 0;">Bobot:</label>
+                    <input type="number" id="bulk-pgk-weight" class="weight-input tabular" value="2" min="0.5" step="0.5" />
+                    <button type="button" id="btn-bulk-pgk-weight" class="btn btn-secondary btn-sm">Set Semua</button>
+                  </div>
+                </div>
+                <div id="pgk-key-grid" class="pg-key-grid"></div>
+              </div>
+
+              <!-- Panel 3: Benar / Salah -->
+              <div id="panel-type-bs" class="qtype-panel hidden" style="margin-top: 14px;">
+                <div class="card-head">
+                  <h3 class="sub-title"><span data-icon="checkCircle"></span> Kunci Benar / Salah</h3>
+                  <div class="btn-row">
+                    <label for="bulk-bs-weight" class="section-subtitle" style="margin: 0;">Bobot:</label>
+                    <input type="number" id="bulk-bs-weight" class="weight-input tabular" value="1" min="0.5" step="0.5" />
+                    <button type="button" id="btn-bulk-bs-weight" class="btn btn-secondary btn-sm">Set Semua</button>
+                  </div>
+                </div>
+                <div id="bs-key-grid" class="pg-key-grid"></div>
+              </div>
+
+              <!-- Panel 4: Menjodohkan -->
+              <div id="panel-type-jodoh" class="qtype-panel hidden" style="margin-top: 14px;">
+                <div class="card-head">
+                  <h3 class="sub-title"><span data-icon="grid"></span> Kunci Menjodohkan (Baris &rarr; Pasangan Huruf)</h3>
+                  <div class="btn-row">
+                    <label for="bulk-jodoh-weight" class="section-subtitle" style="margin: 0;">Bobot:</label>
+                    <input type="number" id="bulk-jodoh-weight" class="weight-input tabular" value="1" min="0.5" step="0.5" />
+                    <button type="button" id="btn-bulk-jodoh-weight" class="btn btn-secondary btn-sm">Set Semua</button>
+                  </div>
+                </div>
+                <div id="jodoh-key-grid" class="pg-key-grid"></div>
+              </div>
+
+              <!-- Panel 5: Isian Singkat -->
+              <div id="panel-type-isian" class="qtype-panel hidden" style="margin-top: 14px;">
+                <div class="card-head">
+                  <div>
+                    <h3 class="sub-title"><span data-icon="keyboard"></span> Kunci &amp; Rubrik Isian Singkat</h3>
+                    <p class="section-subtitle">Pisahkan beberapa variasi jawaban benar dengan tanda <code>|</code> (contoh: <code>Jakarta | DKI Jakarta</code>).</p>
+                  </div>
+                  <div class="btn-row">
+                    <label for="bulk-isian-weight" class="section-subtitle" style="margin: 0;">Bobot:</label>
+                    <input type="number" id="bulk-isian-weight" class="weight-input tabular" value="2" min="0.5" step="0.5" />
+                    <button type="button" id="btn-bulk-isian-weight" class="btn btn-secondary btn-sm">Set Semua</button>
+                  </div>
+                </div>
+                <div id="isian-key-list" class="essay-key-list"></div>
+              </div>
+
+              <!-- Panel 6: Essay -->
+              <div id="panel-type-essay" class="qtype-panel hidden" style="margin-top: 14px;">
+                <h3 class="sub-title"><span data-icon="pen" style="color: var(--emerald-600);"></span> Kunci, Rubrik &amp; Tinggi Kotak Soal Essay</h3>
+                <p class="section-subtitle">Atur skor maksimal, tinggi kotak jawaban (2–15 baris), dan rubrik/kata kunci per nomor essay.</p>
+                <div id="essay-key-list" class="essay-key-list"></div>
+              </div>
+            </div>
+
+            <!-- Accessible Validation Summary Before Save -->
+            <div id="key-validation-summary" class="validation-box hidden" role="alert" tabindex="-1">
+              <h4><span data-icon="alert"></span> Perbaiki Kesalahan Berikut Sebelum Menyimpan:</h4>
+              <ul id="key-validation-list" class="validation-list"></ul>
+            </div>
+
+            <div class="btn-row" style="justify-content: flex-end;">
+              <button type="button" id="btn-view-active-detail" class="btn btn-secondary">
+                <span data-icon="eye"></span> Lihat Halaman Detail
+              </button>
+              <button type="button" id="btn-save-answer-key" class="btn btn-primary">
+                <span data-icon="checkCircle"></span> Validasi &amp; Simpan Draf / Kunci Jawaban
+              </button>
+            </div>
+          </div>
+
+          <!-- Right: Live LJK Preview -->
+          <div id="live-ljk-panel" class="card live-ljk-panel">
+            <div class="card-head" style="flex-direction: row; align-items: center; justify-content: space-between;">
+              <div>
+                <h3 class="sub-title"><span data-icon="eye" style="color: var(--emerald-600);"></span> Pratinjau LJK Live</h3>
+                <p class="section-subtitle" style="font-size: 0.76rem;">Terbarui otomatis saat soal/opsi/tinggi kotak diubah</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="btn-print-live-ljk" class="btn btn-navy btn-sm">
+                  <span data-icon="print" data-icon-class="icon-sm"></span> Cetak
+                </button>
+                <button type="button" id="btn-toggle-live-ljk" class="icon-btn icon-btn-light" aria-label="Lipat atau tampilkan pratinjau LJK" data-icon="chevronDown"></button>
+              </div>
+            </div>
+            <div id="live-ljk-preview" class="live-ljk-viewport"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- 4. TAB SCAN JAWABAN SISWA                  -->
+      <!-- ========================================== -->
+      <section id="tab-scan-jawaban" class="tab-section hidden">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-title"><span data-icon="camera"></span> 3. Input &amp; Pemindaian Lembar Jawaban Siswa</h2>
+              <p class="section-subtitle">Unggah foto LJK (bulatan, silang ×, atau checklist ✓), file PDF scan multi-halaman, kamera langsung, atau entri manual — 100% offline.</p>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-open-ljk-template" class="btn btn-secondary btn-sm">
+                <span data-icon="grid"></span> Cetak Template LJK
+              </button>
+              <button type="button" id="btn-open-manual-modal" class="btn btn-navy btn-sm">
+                <span data-icon="keyboard"></span> Input Manual
+              </button>
+            </div>
+          </div>
+
+          <div class="scan-actions-grid">
+            <label class="upload-tile" for="upload-images-input">
+              <span class="upload-tile-icon kpi-icon-navy" data-icon="images" data-icon-class="icon-lg"></span>
+              <h3>Upload Foto LJK (Massal)</h3>
+              <p>Pilih satu atau banyak foto JPG/PNG sekaligus</p>
+              <input type="file" id="upload-images-input" accept="image/*" multiple class="sr-only" />
+            </label>
+
+            <label class="upload-tile" for="upload-pdf-input">
+              <span class="upload-tile-icon" style="background: var(--rose-100); color: var(--rose-700);" data-icon="pdf" data-icon-class="icon-lg"></span>
+              <h3>Upload Hasil Scan PDF</h3>
+              <p>Ekstrak halaman gambar scan PDF secara offline</p>
+              <input type="file" id="upload-pdf-input" accept="application/pdf" class="sr-only" />
+            </label>
+
+            <button type="button" id="btn-toggle-camera" class="upload-tile upload-tile-camera">
+              <span class="upload-tile-icon" style="background: var(--emerald-600); color: #ffffff;" data-icon="camera" data-icon-class="icon-lg"></span>
+              <h3>Ambil Foto Kamera HP</h3>
+              <p>Pindai langsung dengan kamera belakang/depan</p>
+            </button>
+          </div>
+
+          <input type="file" id="native-camera-input" accept="image/*" capture="environment" class="sr-only" />
+
+          <!-- Live Camera Panel -->
+          <div id="camera-panel" class="camera-panel hidden">
+            <div class="camera-bar">
+              <span class="live-indicator"><span class="live-dot"></span> Kamera Pemindai Aktif</span>
+              <div class="btn-row">
+                <button type="button" id="btn-swap-camera" class="btn btn-sm" style="background: rgba(255,255,255,0.14); color: #fff;">
+                  <span data-icon="swapCamera" data-icon-class="icon-sm"></span> Ganti Kamera
+                </button>
+                <button type="button" id="btn-stop-camera" class="btn btn-sm" style="background: rgba(255,255,255,0.14); color: #fff;">
+                  Tutup Kamera
+                </button>
+              </div>
+            </div>
+            <div class="camera-viewport">
+              <video id="camera-video" autoplay playsinline muted></video>
+              <div class="camera-guide">
+                <span>Posisikan 4 kotak sudut LJK di dalam bingkai</span>
+              </div>
+            </div>
+            <div style="margin-top: 14px; display: flex; justify-content: center;">
+              <button type="button" id="btn-capture-photo" class="btn btn-primary" style="border-radius: var(--radius-full); padding: 12px 24px;">
+                <span data-icon="camera"></span> Jepret &amp; Masukkan Antrean
+              </button>
+            </div>
+            <canvas id="camera-canvas" class="hidden"></canvas>
+          </div>
+        </div>
+
+        <!-- Upload Queue -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3 class="sub-title">Antrean Lembar Jawaban Terunggah (<span id="queue-count">0</span>)</h3>
+              <p class="section-subtitle">Klik "Proses OMR Semua" untuk membaca tanda bulatan, silang (×), dan checklist (✓) secara lokal.</p>
+            </div>
+            <button type="button" id="btn-process-all" class="btn btn-primary">
+              <span data-icon="cpu"></span> Proses OMR Semua
+            </button>
+          </div>
+
+          <div id="ocr-progress-box" class="progress-box hidden">
+            <div class="progress-head">
+              <span id="ocr-progress-label">Memindai lembar jawaban...</span>
+              <span id="ocr-progress-pct" class="tabular">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="ocr-progress-bar" class="progress-fill"></div>
+            </div>
+          </div>
+
+          <div id="scan-queue-grid" class="queue-grid"></div>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- 5. TAB PEMERIKSAAN OTOMATIS & VERIFIKASI   -->
+      <!-- ========================================== -->
+      <section id="tab-pemeriksaan" class="tab-section hidden">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-title"><span data-icon="sparkles"></span> 4 &amp; 5. Pemeriksaan Otomatis &amp; Koreksi Manual</h2>
+              <p class="section-subtitle">Periksa hasil pembacaan OMR (bulatan/silang/centang), koreksi jawaban ragu/kosong/ganda, serta konfirmasi skor Isian Singkat &amp; Essay.</p>
+            </div>
+            <div class="review-toolbar">
+              <button type="button" id="btn-rev-prev" class="icon-btn icon-btn-light" aria-label="Siswa sebelumnya" data-icon="chevronLeft"></button>
+              <select id="select-student-review" class="field-select" aria-label="Pilih lembar siswa">
+                <option value="">-- Pilih Lembar Siswa --</option>
+              </select>
+              <button type="button" id="btn-rev-next" class="icon-btn icon-btn-light" aria-label="Siswa berikutnya" data-icon="chevronRight"></button>
+            </div>
+          </div>
+        </div>
+
+        <div id="review-workspace" class="review-layout hidden">
+          <!-- Left: Image / PDF Preview -->
+          <div class="card">
+            <div class="card-head" style="flex-direction: row; align-items: center; justify-content: space-between;">
+              <div>
+                <h3 class="sub-title">Pratinjau Lembar Kertas</h3>
+                <span id="review-omr-mode" class="section-subtitle" style="display: block; margin-top: 2px;">Mode Manual</span>
+              </div>
+              <div class="btn-row">
+                <span id="review-confidence-badge" class="badge badge-amber">Wajib Verifikasi Guru</span>
+                <button type="button" id="btn-toggle-preview" class="icon-btn icon-btn-light" aria-label="Lipat atau tampilkan foto" data-icon="chevronDown"></button>
+              </div>
+            </div>
+
+            <div id="review-preview-body" class="preview-body">
+              <div id="review-preview-controls" class="preview-controls">
+                <button type="button" id="btn-zoom-in" class="btn btn-secondary btn-sm" aria-label="Perbesar foto"><span data-icon="zoomIn" data-icon-class="icon-sm"></span> Perbesar</button>
+                <button type="button" id="btn-zoom-out" class="btn btn-secondary btn-sm" aria-label="Perkecil foto"><span data-icon="zoomOut" data-icon-class="icon-sm"></span> Perkecil</button>
+                <button type="button" id="btn-rotate-img" class="btn btn-secondary btn-sm" aria-label="Putar foto 90 derajat"><span data-icon="rotate" data-icon-class="icon-sm"></span> Putar</button>
+                <button type="button" id="btn-open-calibration" class="btn btn-navy btn-sm"><span data-icon="grid" data-icon-class="icon-sm"></span> Kalibrasi OMR</button>
+              </div>
+              <div class="preview-stage">
+                <img id="review-image-preview" src="" alt="Pratinjau lembar jawaban siswa" class="hidden" />
+                <object id="review-pdf-preview" data="" type="application/pdf" class="preview-pdf-object hidden"></object>
+                <div id="review-no-image" class="preview-placeholder hidden">
+                  <div style="margin-bottom: 8px;" data-icon="fileText" data-icon-class="icon-xl"></div>
+                  Entri Input Manual (Tanpa Lampiran Foto)
+                </div>
+              </div>
+              <div id="review-pdf-fallback-bar" class="btn-row hidden" style="margin-top: 10px;">
+                <a id="btn-open-pdf-tab" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm btn-full">
+                  <span data-icon="pdf" data-icon-class="icon-sm"></span> Buka / Unduh PDF di Tab Baru
+                </a>
+              </div>
+              <p class="section-subtitle" style="font-size: 0.78rem; margin-top: 10px;">
+                Bandingkan foto lembar kertas di atas dengan hasil pembacaan sistem. Gunakan <strong>Kalibrasi OMR</strong> bila foto bukan dari Template LJK SIKOREKSI.
+              </p>
+            </div>
+          </div>
+
+          <!-- Right: Student Info + 6 Question Type Grading Sections -->
+          <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0;">
+            <div class="card">
+              <h3 class="sub-title" style="padding-bottom: 10px; border-bottom: 1px solid var(--slate-100);">Identitas Peserta Didik (Dapat Dikoreksi)</h3>
+              <div class="form-grid" style="margin-top: 12px;">
+                <div class="field">
+                  <label class="field-label" for="rev-student-name">Nama Siswa</label>
+                  <input type="text" id="rev-student-name" class="field-input" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="rev-student-id">No. Peserta / Absen</label>
+                  <input type="text" id="rev-student-id" class="field-input" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="rev-student-class">Kelas</label>
+                  <input type="text" id="rev-student-class" class="field-input" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 1. PG -->
+            <div id="rev-pg-section" class="card">
+              <div class="card-head card-head-divider">
+                <h3 class="sub-title">Pilihan Ganda (PG)</h3>
+                <div class="btn-row">
+                  <span class="badge badge-emerald">Benar</span>
+                  <span class="badge badge-rose">Salah</span>
+                  <span class="badge badge-amber">Kosong/Ganda/Ragu</span>
+                </div>
+              </div>
+              <div id="rev-pg-grid" class="review-pg-grid"></div>
+            </div>
+
+            <!-- 2. PG Kompleks -->
+            <div id="rev-pgk-section" class="card hidden">
+              <div class="card-head card-head-divider">
+                <h3 class="sub-title">PG Kompleks (Multi-Jawaban)</h3>
+                <span id="rev-pgk-mode-badge" class="badge badge-blue">Proporsional AKM</span>
+              </div>
+              <div id="rev-pgk-grid" class="review-pg-grid"></div>
+            </div>
+
+            <!-- 3. Benar / Salah -->
+            <div id="rev-bs-section" class="card hidden">
+              <h3 class="sub-title" style="padding-bottom: 10px; border-bottom: 1px solid var(--slate-100);">Benar / Salah</h3>
+              <div id="rev-bs-grid" class="review-pg-grid"></div>
+            </div>
+
+            <!-- 4. Menjodohkan -->
+            <div id="rev-jodoh-section" class="card hidden">
+              <h3 class="sub-title" style="padding-bottom: 10px; border-bottom: 1px solid var(--slate-100);">Menjodohkan</h3>
+              <div id="rev-jodoh-grid" class="review-pg-grid"></div>
+            </div>
+
+            <!-- 5. Isian Singkat -->
+            <div id="rev-isian-section" class="card hidden">
+              <h3 class="sub-title" style="padding-bottom: 10px; border-bottom: 1px solid var(--slate-100);">Isian Singkat (Pencocokan Kunci + Konfirmasi Guru)</h3>
+              <div id="rev-isian-list" style="display: flex; flex-direction: column; gap: 12px; margin-top: 12px;"></div>
+            </div>
+
+            <!-- 6. Essay -->
+            <div id="rev-essay-container" class="card hidden">
+              <h3 class="sub-title" style="padding-bottom: 10px; border-bottom: 1px solid var(--slate-100);">Pemeriksaan Jawaban Essay (Konfirmasi Guru)</h3>
+              <div id="rev-essay-list" style="display: flex; flex-direction: column; gap: 12px; margin-top: 12px;"></div>
+            </div>
+
+            <div class="score-bar-sticky">
+              <div class="score-metrics tabular">
+                <div class="score-metric">
+                  <span>Skor Perolehan</span>
+                  <strong id="rev-live-score">0 / 0</strong>
+                </div>
+                <div style="width: 1px; height: 34px; background: var(--navy-700);"></div>
+                <div class="score-metric score-metric-grade">
+                  <span>Nilai Akhir</span>
+                  <strong id="rev-live-grade">0.0</strong>
+                </div>
+              </div>
+              <button type="button" id="btn-verify-student" class="btn btn-primary">
+                <span data-icon="checkDouble"></span> Verifikasi &amp; Simpan Nilai Resmi
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="review-empty-state" class="card empty-state">
+          <div class="empty-icon" data-icon="fileText" data-icon-class="icon-lg"></div>
+          <h3 class="sub-title" style="justify-content: center;">Belum Ada Lembar Jawaban Dipilih</h3>
+          <p class="section-subtitle" style="max-width: 440px; margin: 6px auto 16px;">Unggah dan proses lembar jawaban siswa di menu <strong>Scan Jawaban Siswa</strong>, atau muat data simulasi di Dashboard.</p>
+          <button type="button" id="btn-empty-to-scan" class="btn btn-primary"><span data-icon="camera"></span> Buka Scan Jawaban</button>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- 6. TAB HASIL NILAI                         -->
+      <!-- ========================================== -->
+      <section id="tab-hasil-nilai" class="tab-section hidden">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-title"><span data-icon="table"></span> 6. Daftar Hasil Nilai Siswa</h2>
+              <p class="section-subtitle">Hanya menampilkan lembar jawaban yang telah diverifikasi oleh guru.</p>
+            </div>
+            <div class="filter-bar">
+              <div class="search-wrap">
+                <span data-icon="search" data-icon-class="icon-sm"></span>
+                <input type="search" id="search-student-input" class="field-input" placeholder="Cari nama / kelas / no..." aria-label="Cari siswa" />
+              </div>
+              <select id="sort-grades-select" class="field-select" aria-label="Urutkan nilai">
+                <option value="name-asc">Urut: Nama (A-Z)</option>
+                <option value="grade-desc">Nilai Tertinggi</option>
+                <option value="grade-asc">Nilai Terendah</option>
+                <option value="status">Status Ketuntasan</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="grades-mobile-list" class="grades-mobile-list"></div>
+
+          <div class="grades-desktop-wrap">
+            <div class="table-scroll">
+              <table class="data-table tabular">
+                <thead>
+                  <tr>
+                    <th>No</th>
+                    <th>Nama Siswa</th>
+                    <th>Kelas</th>
+                    <th class="text-center">Benar</th>
+                    <th class="text-center">Salah</th>
+                    <th class="text-center">Kosong</th>
+                    <th class="text-center">Isian/Essay</th>
+                    <th class="text-center">Nilai</th>
+                    <th class="text-center">Status</th>
+                    <th class="text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="grades-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- 7. TAB ANALISIS SOAL                       -->
+      <!-- ========================================== -->
+      <section id="tab-analisis-soal" class="tab-section hidden">
+        <div class="card">
+          <h2 class="section-title"><span data-icon="analysis"></span> 7. Analisis Butir Soal &amp; Rekomendasi Pembelajaran</h2>
+          <p class="section-subtitle">Evaluasi tingkat kesukaran setiap butir soal objektif (PG, PG Kompleks, B/S, Menjodohkan) serta daftar siswa remedial dan pengayaan.</p>
+
+          <div class="highlight-grid">
+            <div class="highlight-card highlight-easy">
+              <div>
+                <span class="badge badge-emerald">Soal Paling Mudah</span>
+                <div class="highlight-num text-emerald" id="analysis-easiest-num">-</div>
+                <p class="section-subtitle" id="analysis-easiest-desc">Belum ada data cukup</p>
+              </div>
+              <span class="upload-tile-icon" style="background: var(--emerald-600); color: #fff;" data-icon="smile" data-icon-class="icon-lg"></span>
+            </div>
+
+            <div class="highlight-card highlight-hard">
+              <div>
+                <span class="badge badge-rose">Soal Paling Sulit</span>
+                <div class="highlight-num text-rose" id="analysis-hardest-num">-</div>
+                <p class="section-subtitle" id="analysis-hardest-desc">Belum ada data cukup</p>
+              </div>
+              <span class="upload-tile-icon" style="background: var(--rose-600); color: #fff;" data-icon="alert" data-icon-class="icon-lg"></span>
+            </div>
+          </div>
+
+          <div style="margin-top: 18px;">
+            <h3 class="sub-title" style="margin-bottom: 10px;">Rincian Analisis Butir Soal Objektif</h3>
+            <div class="table-scroll">
+              <table class="data-table data-table-light tabular">
+                <thead>
+                  <tr>
+                    <th>Butir Soal</th>
+                    <th>Kunci</th>
+                    <th class="text-center">Jml Benar</th>
+                    <th class="text-center">Jml Salah</th>
+                    <th class="text-center">% Benar</th>
+                    <th class="text-center">% Salah</th>
+                    <th>Kategori Kesukaran</th>
+                  </tr>
+                </thead>
+                <tbody id="item-analysis-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="rec-grid">
+            <div class="rec-card rec-remedial">
+              <h4 class="sub-title" style="color: var(--rose-900);"><span data-icon="book" style="color: var(--rose-600);"></span> Rekomendasi Program Remedial</h4>
+              <p class="section-subtitle">Siswa dengan nilai di bawah KKTP (<strong class="kktp-label">75</strong>) disarankan mengikuti pembelajaran ulang pada indikator soal tersulit.</p>
+              <div id="remedial-list" class="chip-list"></div>
+            </div>
+
+            <div class="rec-card rec-enrichment">
+              <h4 class="sub-title" style="color: var(--emerald-900);"><span data-icon="rocket" style="color: var(--emerald-600);"></span> Rekomendasi Program Pengayaan</h4>
+              <p class="section-subtitle">Siswa yang telah mencapai/melampaui KKTP (<strong class="kktp-label">75</strong>) dapat diberikan soal HOTS atau proyek pendalaman.</p>
+              <div id="enrichment-list" class="chip-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- 8. TAB LAPORAN & EKSPOR                    -->
+      <!-- ========================================== -->
+      <section id="tab-laporan" class="tab-section hidden">
+        <div class="card no-print">
+          <h2 class="section-title"><span data-icon="print"></span> 8. Cetak &amp; Ekspor Laporan Evaluasi</h2>
+          <p class="section-subtitle">Pilih jenis dokumen untuk dicetak langsung, disimpan sebagai PDF melalui dialog cetak browser, atau diekspor ke Excel (CSV).</p>
+
+          <div class="report-cards-grid">
+            <button type="button" data-report="daftar-nilai" class="report-action-card is-active">
+              <span class="kpi-icon" style="background: var(--navy-800); color: #fff;" data-icon="table"></span>
+              <h4>Daftar Nilai Kelas</h4>
+              <p>Rekap lengkap dengan kop sekolah &amp; tanda tangan guru</p>
+            </button>
+
+            <button type="button" data-report="analisis-soal" class="report-action-card">
+              <span class="kpi-icon" style="background: var(--blue-600); color: #fff;" data-icon="barChart"></span>
+              <h4>Analisis Hasil Ulangan</h4>
+              <p>Daya serap butir soal, remedial &amp; pengayaan</p>
+            </button>
+
+            <button type="button" data-report="lembar-siswa" class="report-action-card">
+              <span class="kpi-icon" style="background: var(--emerald-600); color: #fff;" data-icon="fileText"></span>
+              <h4>Lembar Hasil Siswa</h4>
+              <p>Rincian semua 6 tipe soal per individu siswa</p>
+            </button>
+
+            <button type="button" data-report="template-ljk" class="report-action-card">
+              <span class="kpi-icon" style="background: var(--amber-500); color: var(--navy-900);" data-icon="grid"></span>
+              <h4>Template LJK Siap Scan</h4>
+              <p>Bulatan/kotak ber-fiducial + Isian + Essay</p>
+            </button>
+
+            <button type="button" id="btn-export-csv" class="report-action-card report-action-excel">
+              <span class="kpi-icon" style="background: var(--emerald-700); color: #fff;" data-icon="download"></span>
+              <h4 style="color: var(--emerald-900);">Ekspor Excel (CSV)</h4>
+              <p style="color: var(--emerald-800);">Unduh CSV 6 tipe soal kompatibel Microsoft Excel</p>
+            </button>
+          </div>
+
+          <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--slate-100); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
+            <div class="btn-row">
+              <label for="report-student-select" class="field-label" style="text-transform: none;">Pilih Siswa (Lembar Individual):</label>
+              <select id="report-student-select" class="field-select" style="width: auto; min-width: 190px;">
+                <option value="ALL">Semua Siswa</option>
+              </select>
+            </div>
+            <button type="button" id="btn-print-now" class="btn btn-navy">
+              <span data-icon="print"></span> Cetak / Simpan PDF Sekarang
+            </button>
+          </div>
+        </div>
+
+        <div id="print-area" class="print-preview-card"></div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- 9. TAB PENGATURAN & BACKUP                 -->
+      <!-- ========================================== -->
+      <section id="tab-pengaturan" class="tab-section hidden">
+        <div class="card">
+          <h2 class="section-title"><span data-icon="settings"></span> 9. Pengaturan Sistem, Offline &amp; Pencadangan Data</h2>
+          <p class="section-subtitle">Seluruh daftar ujian, draf, kunci jawaban 6 tipe soal, foto LJK, dan nilai tersimpan lokal di perangkat Anda tanpa akun dan tanpa server.</p>
+
+          <div class="settings-grid">
+            <div class="setting-box">
+              <h3 class="sub-title"><span data-icon="shield" style="color: var(--emerald-600);"></span> Status Mode Offline &amp; Penyimpanan</h3>
+              <ul class="checklist" style="margin-top: 4px;">
+                <li class="checklist-item">
+                  <span>Koneksi Perangkat</span>
+                  <span id="set-online-status" class="badge badge-emerald">Online (Tetap Lokal)</span>
+                </li>
+                <li class="checklist-item">
+                  <span>Mesin Penyimpanan</span>
+                  <span id="set-storage-engine" class="badge badge-blue">IndexedDB</span>
+                </li>
+                <li class="checklist-item">
+                  <span>Perkiraan Ukuran Data</span>
+                  <span id="set-storage-usage" class="badge badge-slate tabular">0 KB</span>
+                </li>
+                <li class="checklist-item">
+                  <span>Cache Offline (PWA)</span>
+                  <span id="set-sw-status" class="badge badge-slate">Memeriksa...</span>
+                </li>
+              </ul>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+              <div class="setting-box">
+                <h3 class="sub-title"><span data-icon="download"></span> Cadangkan Data (Backup)</h3>
+                <p class="section-subtitle">Unduh seluruh draf ujian, kunci jawaban, dan nilai siswa ke satu berkas cadangan <code>.json</code> untuk arsip atau pindah perangkat.</p>
+                <div>
+                  <button type="button" id="btn-backup-json" class="btn btn-navy btn-sm">
+                    <span data-icon="download" data-icon-class="icon-sm"></span> Unduh File Cadangan (.JSON)
+                  </button>
+                </div>
+              </div>
+
+              <div class="setting-box">
+                <h3 class="sub-title"><span data-icon="upload" style="color: var(--emerald-600);"></span> Pulihkan Data (Restore)</h3>
+                <p class="section-subtitle">Muat kembali berkas cadangan <code>.json</code> (mendukung format v1 maupun v2).</p>
+                <div>
+                  <label class="btn btn-primary btn-sm" for="restore-json-input">
+                    <span data-icon="upload" data-icon-class="icon-sm"></span> Pilih File Cadangan (.JSON)
+                  </label>
+                  <input type="file" id="restore-json-input" accept=".json,application/json" class="sr-only" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-danger">
+            <div>
+              <h4 class="sub-title" style="color: var(--rose-900);">Reset &amp; Mulai Ujian Baru</h4>
+              <p class="section-subtitle" style="color: var(--rose-800);">Menghapus permanen seluruh data saat ini dari memori browser. Pastikan Anda sudah membuat cadangan terlebih dahulu.</p>
+            </div>
+            <button type="button" id="btn-reset-all" class="btn btn-danger">
+              <span data-icon="trash"></span> Hapus Semua Data
+            </button>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Mobile Bottom Navigation Bar (5 Quick Actions) -->
+    <nav class="bottom-nav no-print" aria-label="Navigasi Cepat Mobile">
+      <button type="button" data-tab="dashboard" class="bottom-nav-btn is-active" aria-current="page">
+        <span data-icon="dashboard"></span>
+        <span>Beranda</span>
+      </button>
+      <button type="button" data-tab="kunci-jawaban" class="bottom-nav-btn">
+        <span data-icon="key"></span>
+        <span>Kunci</span>
+      </button>
+      <button type="button" data-tab="scan-jawaban" class="bottom-nav-btn">
+        <span data-icon="camera"></span>
+        <span>Scan</span>
+      </button>
+      <button type="button" data-tab="pemeriksaan" class="bottom-nav-btn">
+        <span data-icon="sparkles"></span>
+        <span>Periksa</span>
+        <span id="bottom-badge-unverified" class="bottom-badge hidden">0</span>
+      </button>
+      <button type="button" id="bottom-menu-btn" class="bottom-nav-btn" aria-label="Buka semua menu">
+        <span data-icon="menu"></span>
+        <span>Menu</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Zero-Dependency Classic Scripts (Compatible with file:// AND PWA offline) -->
+  <script defer src="./js/icons.js"></script>
+  <script defer src="./js/scoring.js"></script>
+  <script defer src="./js/omr.js"></script>
+  <script defer src="./js/pdf-extract.js"></script>
+  <script defer src="./js/reports.js"></script>
+  <script defer src="./js/store.js"></script>
+  <script defer src="./js/chart.js"></script>
+  <script defer src="./js/app.js"></script>
+</body>
+</html>
