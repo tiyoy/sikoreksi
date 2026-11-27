@@ -6,7 +6,7 @@
   const STORE_NAME = 'appData';
   const STATE_KEY = 'currentState';
   const FALLBACK_KEY = 'SIKOREKSI_STATE_FALLBACK';
-  const SCHEMA_VERSION = 2;
+  const SCHEMA_VERSION = 3;
 
   const SAFE_IMAGE_DATA_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
   const SAFE_PDF_DATA_RE = /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/i;
@@ -69,6 +69,9 @@
       kktp: 75,
       markStyle: 'auto',
       ljkOptionShape: 'circle',
+      ljkIdMode: 'none',
+      packetMode: 'single',
+      packetB: null,
       pgKompleksScoring: 'partial',
       optionsCount: 5,
       pgKompleksOptionsCount: 5,
@@ -110,6 +113,7 @@
     };
     return {
       id: ov.id || newExamId('exam'),
+      rosterId: typeof ov.rosterId === 'string' && ov.rosterId.trim() ? ov.rosterId.trim() : null,
       createdAt: ov.createdAt || now,
       updatedAt: ov.updatedAt || now,
       examInfo: { ...baseInfo, ...(ov.examInfo || {}) },
@@ -123,9 +127,207 @@
     return {
       schemaVersion: SCHEMA_VERSION,
       activeExamId: firstExam.id,
+      rosters: [],
       exams: [firstExam],
       currentReportType: 'daftar-nilai'
     };
+  }
+
+  function nextAvailableAbsen(usedSet, preferred) {
+    if (Number.isInteger(preferred) && preferred >= 1 && preferred <= 255 && !usedSet.has(preferred)) {
+      usedSet.add(preferred);
+      return preferred;
+    }
+    for (let n = 1; n <= 255; n++) {
+      if (!usedSet.has(n)) {
+        usedSet.add(n);
+        return n;
+      }
+    }
+    return null;
+  }
+
+  function splitDelimitedLine(line, delim) {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === delim) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  }
+
+  function parseRosterText(rawText) {
+    const lines = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const headerRe = /^(no\.?|absen|urut|nomor)\b/i;
+    const usedAbsen = new Set();
+    const out = [];
+    let checkedFirstNonEmpty = false;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+
+      let cols;
+      if (line.includes('\t')) cols = splitDelimitedLine(line, '\t');
+      else if (line.includes(';')) cols = splitDelimitedLine(line, ';');
+      else if (line.includes(',')) cols = splitDelimitedLine(line, ',');
+      else cols = [line.replace(/^"(.*)"$/, '$1').replace(/""/g, '"').trim()];
+
+      // Skip common header rows on the first non-empty line (even after leading blank lines)
+      if (!checkedFirstNonEmpty) {
+        checkedFirstNonEmpty = true;
+        if (headerRe.test(cols[0]) || /^nama(\s+siswa|\s+lengkap)?$/i.test(cols[0])) {
+          continue;
+        }
+      }
+
+      let preferredAbsen = null;
+      let name = '';
+      let nisn = '';
+
+      if (cols.length >= 2 && /^\d+$/.test(cols[0])) {
+        preferredAbsen = clampInt(cols[0], 1, 255, null);
+        name = cols[1] || '';
+        nisn = cols[2] || '';
+      } else if (cols.length >= 2) {
+        name = cols[0] || '';
+        nisn = cols[1] || '';
+      } else {
+        const numbered = line.match(/^(\d{1,3})[\.\)\-\s]+\s*(.+)$/);
+        if (numbered) {
+          preferredAbsen = clampInt(numbered[1], 1, 255, null);
+          name = numbered[2].trim();
+        } else {
+          name = line;
+        }
+      }
+
+      name = String(name || '').trim();
+      if (!name) continue;
+
+      const absen = nextAvailableAbsen(usedAbsen, preferredAbsen);
+      if (absen === null) break;
+
+      out.push({
+        id: newExamId('stu'),
+        absen,
+        name,
+        nisn: String(nisn || '').trim()
+      });
+    }
+
+    out.sort((a, b) => a.absen - b.absen);
+    return out;
+  }
+
+  function createRoster(className, students, overrides) {
+    const ov = overrides || {};
+    const now = new Date().toISOString();
+    const usedAbsen = new Set();
+    const cleanStudents = (Array.isArray(students) ? students : [])
+      .map((s) => {
+        if (!s || typeof s !== 'object') return null;
+        const name = String(s.name || '').trim();
+        if (!name) return null;
+        const pref = Number.isFinite(parseInt(s.absen, 10)) ? clampInt(s.absen, 1, 255, null) : null;
+        const absen = nextAvailableAbsen(usedAbsen, pref);
+        if (absen === null) return null;
+        return {
+          id: String(s.id || newExamId('stu')),
+          absen,
+          name,
+          nisn: String(s.nisn || '').trim()
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.absen - b.absen);
+
+    return {
+      id: String(ov.id || newExamId('roster')),
+      className: String(className || 'Kelas Baru').trim() || 'Kelas Baru',
+      createdAt: String(ov.createdAt || now),
+      updatedAt: String(ov.updatedAt || now),
+      students: cleanStudents
+    };
+  }
+
+  function normalizeRoster(raw, fallbackIdx) {
+    if (!raw || typeof raw !== 'object') return null;
+    const className = String(raw.className || '').trim();
+    if (!className && (!Array.isArray(raw.students) || raw.students.length === 0)) return null;
+    return createRoster(className || `Kelas ${fallbackIdx + 1}`, raw.students, {
+      id: raw.id || `roster_${fallbackIdx + 1}`,
+      createdAt: raw.createdAt,
+      updatedAt: raw.updatedAt
+    });
+  }
+
+  function matchStudentByAbsen(roster, absenInt) {
+    if (!roster || !Array.isArray(roster.students)) return null;
+    const n = parseInt(absenInt, 10);
+    if (!Number.isFinite(n) || n < 1 || n > 255) return null;
+    const direct = roster.students.find(s => s && s.absen === n);
+    if (direct) return direct;
+    const byNum = roster.students.find(s => {
+      if (!s) return false;
+      const nisnStr = String(s.nisn || '').trim();
+      return /^\d+$/.test(nisnStr) && parseInt(nisnStr, 10) === n;
+    });
+    return byNum || null;
+  }
+
+  function computeMissingRosterStudents(roster, sheets) {
+    if (!roster || !Array.isArray(roster.students) || roster.students.length === 0) return [];
+    const list = Array.isArray(sheets) ? sheets : [];
+    const matchedIds = new Set();
+    const matchedAbsens = new Set();
+    const matchedNames = new Set();
+
+    list.forEach(s => {
+      if (!s) return;
+      if (s.rosterStudentId) matchedIds.add(String(s.rosterStudentId));
+      const abs = parseInt(s.detectedAbsen, 10);
+      if (Number.isFinite(abs) && abs >= 1 && abs <= 255) matchedAbsens.add(abs);
+      // Only fall back to 1..3-digit numeric studentNumber when sheet has neither rosterStudentId nor detectedAbsen
+      if (!s.rosterStudentId && !(Number.isFinite(abs) && abs >= 1 && abs <= 255)) {
+        const numStr = String(s.studentNumber || '').trim();
+        if (/^\d{1,3}$/.test(numStr)) {
+          const numAbs = parseInt(numStr, 10);
+          if (numAbs >= 1 && numAbs <= 255) matchedAbsens.add(numAbs);
+        }
+      }
+      const normName = String(s.studentName || '').trim().toLowerCase();
+      if (normName) matchedNames.add(normName);
+    });
+
+    return roster.students.filter(stu => {
+      if (!stu) return false;
+      if (matchedIds.has(String(stu.id))) return false;
+      if (matchedAbsens.has(stu.absen)) return false;
+      if (matchedNames.has(String(stu.name || '').trim().toLowerCase())) return false;
+      return true;
+    });
   }
 
   function getActiveExam(state) {
@@ -141,6 +343,7 @@
   function duplicateExamAsDraft(exam) {
     if (!exam) return createExamDraft();
     const copy = JSON.parse(JSON.stringify({
+      rosterId: exam.rosterId || null,
       examInfo: exam.examInfo,
       answerKey: exam.answerKey
     }));
@@ -148,6 +351,7 @@
     copy.examInfo.subject = `${baseSubject} (Salinan)`;
     copy.examInfo.date = todayIso();
     return createExamDraft({
+      rosterId: copy.rosterId,
       examInfo: copy.examInfo,
       answerKey: copy.answerKey,
       sheets: []
@@ -184,6 +388,8 @@
     const kktp = Number.isFinite(kktpRaw) ? Math.max(0, Math.min(100, kktpRaw)) : 75;
     const markStyle = ['auto', 'fill', 'cross', 'check'].includes(rawKey.markStyle) ? rawKey.markStyle : 'auto';
     const ljkOptionShape = rawKey.ljkOptionShape === 'box' ? 'box' : 'circle';
+    const ljkIdMode = ['none', 'binary', 'bubble2'].includes(rawKey.ljkIdMode) ? rawKey.ljkIdMode : 'none';
+    const packetMode = rawKey.packetMode === 'ab' ? 'ab' : 'single';
     const pgKompleksScoring = rawKey.pgKompleksScoring === 'exact' ? 'exact' : 'partial';
 
     const validPgOpts = LETTERS.slice(0, optionsCount);
@@ -278,10 +484,77 @@
       }));
     }
 
+    let packetB = null;
+    if (packetMode === 'ab') {
+      const rawB = (rawKey.packetB && typeof rawKey.packetB === 'object') ? rawKey.packetB : {};
+      packetB = {
+        pgKeys: pgKeys.map((base, idx) => {
+          const kb = Array.isArray(rawB.pgKeys) ? rawB.pgKeys[idx] : null;
+          const letter = String((kb && kb.key) || base.key || 'A').toUpperCase().trim();
+          return {
+            num: idx + 1,
+            key: validPgOpts.includes(letter) ? letter : 'A',
+            weight: base.weight
+          };
+        }),
+        pgKompleksKeys: pgKompleksKeys.map((base, idx) => {
+          const kb = Array.isArray(rawB.pgKompleksKeys) ? rawB.pgKompleksKeys[idx] : null;
+          const arr = Array.isArray(kb && kb.keys)
+            ? Array.from(new Set(kb.keys.map(v => String(v || '').toUpperCase().trim()).filter(v => validPgkOpts.includes(v)))).sort()
+            : base.keys.slice();
+          return {
+            num: idx + 1,
+            keys: arr,
+            weight: base.weight
+          };
+        }),
+        benarSalahKeys: benarSalahKeys.map((base, idx) => {
+          const kb = Array.isArray(rawB.benarSalahKeys) ? rawB.benarSalahKeys[idx] : null;
+          const val = String((kb && kb.key) || base.key || 'B').toUpperCase().trim();
+          return {
+            num: idx + 1,
+            key: val === 'S' ? 'S' : 'B',
+            weight: base.weight
+          };
+        }),
+        menjodohkanKeys: menjodohkanKeys.map((base, idx) => {
+          const kb = Array.isArray(rawB.menjodohkanKeys) ? rawB.menjodohkanKeys[idx] : null;
+          const val = String((kb && kb.key) || base.key || 'A').toUpperCase().trim();
+          return {
+            num: idx + 1,
+            key: validJodohOpts.includes(val) ? val : 'A',
+            weight: base.weight
+          };
+        }),
+        isianSingkatKeys: isianSingkatKeys.map((base, idx) => {
+          const kb = Array.isArray(rawB.isianSingkatKeys) ? rawB.isianSingkatKeys[idx] : null;
+          return {
+            num: idx + 1,
+            key: kb && typeof kb.key === 'string' ? kb.key : base.key,
+            weight: base.weight,
+            rubric: kb && typeof kb.rubric === 'string' ? kb.rubric : base.rubric,
+            caseSensitive: base.caseSensitive
+          };
+        }),
+        essayKeys: essayKeys.map((base, idx) => {
+          const kb = Array.isArray(rawB.essayKeys) ? rawB.essayKeys[idx] : null;
+          return {
+            num: idx + 1,
+            rubric: kb && typeof kb.rubric === 'string' ? kb.rubric : base.rubric,
+            maxScore: base.maxScore,
+            boxHeight: base.boxHeight
+          };
+        })
+      };
+    }
+
     const answerKey = {
       kktp,
       markStyle,
       ljkOptionShape,
+      ljkIdMode,
+      packetMode,
+      packetB,
       pgKompleksScoring,
       optionsCount,
       pgKompleksOptionsCount,
@@ -304,6 +577,13 @@
     const sheets = rawExam.sheets
       .filter(s => s && typeof s === 'object')
       .map((s, idx) => {
+        const rawRot = parseInt(s.detectedRotation, 10);
+        const detectedRotation = [0, 90, 180, 270].includes(rawRot) ? rawRot : 0;
+        const rawAbs = parseInt(s.detectedAbsen, 10);
+        const detectedAbsen = Number.isFinite(rawAbs) && rawAbs >= 1 && rawAbs <= 255 ? rawAbs : null;
+        const idConfidence = ['ok', 'unclear', 'none'].includes(s.idConfidence) ? s.idConfidence : 'none';
+        const packet = s.packet === 'B' ? 'B' : 'A';
+        const packetConfidence = ['ok', 'unclear', 'none'].includes(s.packetConfidence) ? s.packetConfidence : 'none';
         const sheet = {
           id: String(s.id || `sheet_${Date.now()}_${idx}`),
           fileName: String(s.fileName || `Lembar_${idx + 1}`),
@@ -313,6 +593,12 @@
           verified: Boolean(s.verified),
           omrMode: ['auto', 'calibrated', 'manual'].includes(s.omrMode) ? s.omrMode : 'manual',
           omrCorners: sanitizeCorners(s.omrCorners),
+          detectedRotation,
+          detectedAbsen,
+          idConfidence,
+          packet,
+          packetConfidence,
+          rosterStudentId: typeof s.rosterStudentId === 'string' && s.rosterStudentId.trim() ? s.rosterStudentId.trim() : null,
           studentName: String(s.studentName || `Siswa ${idx + 1}`).trim(),
           studentNumber: String(s.studentNumber || '').trim(),
           studentClass: String(s.studentClass || examInfo.className || '').trim(),
@@ -344,6 +630,7 @@
     const now = new Date().toISOString();
     return {
       id: String(rawExam.id || `exam_migrated_${fallbackIdx}`),
+      rosterId: typeof rawExam.rosterId === 'string' && rawExam.rosterId.trim() ? rawExam.rosterId.trim() : null,
       createdAt: String(rawExam.createdAt || now),
       updatedAt: String(rawExam.updatedAt || now),
       examInfo,
@@ -359,16 +646,26 @@
       ? raw.currentReportType
       : 'daftar-nilai';
 
-    // v2 multi-exam schema
+    const rosters = Array.isArray(raw.rosters)
+      ? raw.rosters.map((r, i) => normalizeRoster(r, i)).filter(Boolean)
+      : [];
+    const rosterIdSet = new Set(rosters.map(r => r.id));
+
+    // v2/v3 multi-exam schema
     if (Array.isArray(raw.exams)) {
       const normalizedExams = raw.exams
         .map((ex, i) => normalizeSingleExam(ex, i))
-        .filter(Boolean);
+        .filter(Boolean)
+        .map(ex => ({
+          ...ex,
+          rosterId: ex.rosterId && rosterIdSet.has(ex.rosterId) ? ex.rosterId : null
+        }));
       if (normalizedExams.length === 0) return null;
       const activeExists = normalizedExams.some(ex => ex.id === raw.activeExamId);
       return {
         schemaVersion: SCHEMA_VERSION,
         activeExamId: activeExists ? raw.activeExamId : normalizedExams[0].id,
+        rosters,
         exams: normalizedExams,
         currentReportType
       };
@@ -377,9 +674,11 @@
     // Legacy v1 single-exam auto-migration
     const single = normalizeSingleExam(raw, 0);
     if (!single) return null;
+    single.rosterId = null;
     return {
       schemaVersion: SCHEMA_VERSION,
       activeExamId: single.id,
+      rosters,
       exams: [single],
       currentReportType
     };
@@ -389,11 +688,31 @@
     const scoring = getScoring();
     const now = new Date().toISOString();
 
-    // Exam 1: Biology verified sample (5 students, preserves exact v1 demo scores)
+    const bioRoster = createRoster('XI MIPA 2', [
+      { id: 'stu_bio_1', absen: 1, name: 'Ahmad Fauzi', nisn: '001' },
+      { id: 'stu_bio_2', absen: 2, name: 'Bella Permata Sari', nisn: '002' },
+      { id: 'stu_bio_3', absen: 3, name: 'Candra Wijaya', nisn: '003' },
+      { id: 'stu_bio_4', absen: 4, name: 'Dina Maharani', nisn: '004' },
+      { id: 'stu_bio_5', absen: 5, name: 'Eko Prasetyo', nisn: '005' },
+      { id: 'stu_bio_6', absen: 6, name: 'Fajar Nugroho', nisn: '006' }
+    ], { id: 'roster_sample_xi_mipa_2', createdAt: now, updatedAt: now });
+
+    const akmRoster = createRoster('X Fase E', [
+      { id: 'stu_akm_1', absen: 1, name: 'Rina Kusuma', nisn: '101' },
+      { id: 'stu_akm_2', absen: 2, name: 'Dimas Pratama', nisn: '102' },
+      { id: 'stu_akm_3', absen: 3, name: 'Salsabila Putri', nisn: '103' },
+      { id: 'stu_akm_4', absen: 4, name: 'Bagas Mahendra', nisn: '104' },
+      { id: 'stu_akm_5', absen: 5, name: 'Nadia Lestari', nisn: '105' }
+    ], { id: 'roster_sample_x_fase_e', createdAt: now, updatedAt: now });
+
+    // Exam 1: Biology verified sample (5 students + 1 missing in Roster XI MIPA 2)
     const bioKey = {
       kktp: 75,
       markStyle: 'auto',
       ljkOptionShape: 'circle',
+      ljkIdMode: 'none',
+      packetMode: 'single',
+      packetB: null,
       pgKompleksScoring: 'partial',
       optionsCount: 5,
       pgKompleksOptionsCount: 5,
@@ -427,11 +746,11 @@
     };
 
     const sampleStudents = [
-      { name: 'Ahmad Fauzi', num: '001', pg: ['A', 'C', 'B', 'E', 'D'], essay: 'Arteri berdinding tebal dan membawa darah dari jantung, sedangkan vena berdinding tipis dan membawa darah kembali ke jantung.', eScore: 10 },
-      { name: 'Bella Permata Sari', num: '002', pg: ['A', 'C', 'B', 'A', 'D'], essay: 'Pembuluh arteri darahnya kaya oksigen dan keluar jantung, vena menuju jantung.', eScore: 8 },
-      { name: 'Candra Wijaya', num: '003', pg: ['A', 'B', 'D', 'A', 'D'], essay: 'Arteri pembuluh nadi, vena pembuluh balik.', eScore: 5 },
-      { name: 'Dina Maharani', num: '004', pg: ['A', 'C', 'B', 'E', 'C'], essay: 'Arteri memiliki dinding elastis tebal tanpa katup sepanjang saluran, vena berdinding tipis berkatup.', eScore: 9 },
-      { name: 'Eko Prasetyo', num: '005', pg: ['B', 'C', '', 'A', 'D'], essay: 'Belum sempat menjawab lengkap.', eScore: 3 }
+      { id: 'stu_bio_1', absen: 1, name: 'Ahmad Fauzi', num: '001', pg: ['A', 'C', 'B', 'E', 'D'], essay: 'Arteri berdinding tebal dan membawa darah dari jantung, sedangkan vena berdinding tipis dan membawa darah kembali ke jantung.', eScore: 10 },
+      { id: 'stu_bio_2', absen: 2, name: 'Bella Permata Sari', num: '002', pg: ['A', 'C', 'B', 'A', 'D'], essay: 'Pembuluh arteri darahnya kaya oksigen dan keluar jantung, vena menuju jantung.', eScore: 8 },
+      { id: 'stu_bio_3', absen: 3, name: 'Candra Wijaya', num: '003', pg: ['A', 'B', 'D', 'A', 'D'], essay: 'Arteri pembuluh nadi, vena pembuluh balik.', eScore: 5 },
+      { id: 'stu_bio_4', absen: 4, name: 'Dina Maharani', num: '004', pg: ['A', 'C', 'B', 'E', 'C'], essay: 'Arteri memiliki dinding elastis tebal tanpa katup sepanjang saluran, vena berdinding tipis berkatup.', eScore: 9 },
+      { id: 'stu_bio_5', absen: 5, name: 'Eko Prasetyo', num: '005', pg: ['B', 'C', '', 'A', 'D'], essay: 'Belum sempat menjawab lengkap.', eScore: 3 }
     ];
 
     const bioSheets = sampleStudents.map((st, idx) => {
@@ -445,6 +764,12 @@
         verified: true,
         omrMode: 'manual',
         omrCorners: null,
+        detectedRotation: 0,
+        detectedAbsen: st.absen,
+        idConfidence: 'ok',
+        packet: 'A',
+        packetConfidence: 'none',
+        rosterStudentId: st.id,
         studentName: st.name,
         studentNumber: st.num,
         studentClass: 'XI MIPA 2',
@@ -463,6 +788,7 @@
 
     const bioExam = {
       id: 'exam_sample_bio',
+      rosterId: bioRoster.id,
       createdAt: now,
       updatedAt: now,
       examInfo: {
@@ -473,16 +799,17 @@
         semester: 'Ganjil',
         year: '2026/2027',
         type: 'Penilaian Harian (PH)',
-        studentsCount: 5,
+        studentsCount: 6,
         date: todayIso()
       },
       answerKey: bioKey,
       sheets: bioSheets
     };
 
-    // Exam 2: Editable unscanned 6-type AKM draft so teachers can test Detail -> Edit & Live LJK immediately
+    // Exam 2: Editable unscanned 6-type AKM draft with Binary Auto-ID + Packet A/B + linked Roster
     const akmDraft = {
       id: 'exam_sample_akm_draft',
+      rosterId: akmRoster.id,
       createdAt: now,
       updatedAt: now,
       examInfo: {
@@ -493,13 +820,15 @@
         semester: 'Ganjil',
         year: '2026/2027',
         type: 'Sumatif Tengah Semester (STS)',
-        studentsCount: 32,
+        studentsCount: 5,
         date: todayIso()
       },
       answerKey: {
         kktp: 75,
         markStyle: 'auto',
         ljkOptionShape: 'box',
+        ljkIdMode: 'binary',
+        packetMode: 'ab',
         pgKompleksScoring: 'partial',
         optionsCount: 4,
         pgKompleksOptionsCount: 5,
@@ -540,7 +869,39 @@
         essayKeys: [
           { num: 1, rubric: 'Menjelaskan peran cahaya matahari, air, dan CO2 dalam fotosintesis.', maxScore: 10, boxHeight: 4 },
           { num: 2, rubric: 'Menyebutkan dampak pencemaran air terhadap rantai makanan ekosistem sungai.', maxScore: 10, boxHeight: 7 }
-        ]
+        ],
+        packetB: {
+          pgKeys: [
+            { num: 1, key: 'D', weight: 2 },
+            { num: 2, key: 'B', weight: 2 },
+            { num: 3, key: 'A', weight: 2 },
+            { num: 4, key: 'C', weight: 2 },
+            { num: 5, key: 'B', weight: 2 }
+          ],
+          pgKompleksKeys: [
+            { num: 1, keys: ['B', 'D'], weight: 4 },
+            { num: 2, keys: ['A', 'C', 'E'], weight: 4 },
+            { num: 3, keys: ['B', 'E'], weight: 4 }
+          ],
+          benarSalahKeys: [
+            { num: 1, key: 'S', weight: 2 },
+            { num: 2, key: 'B', weight: 2 },
+            { num: 3, key: 'S', weight: 2 }
+          ],
+          menjodohkanKeys: [
+            { num: 1, key: 'E', weight: 2 },
+            { num: 2, key: 'B', weight: 2 },
+            { num: 3, key: 'D', weight: 2 }
+          ],
+          isianSingkatKeys: [
+            { num: 1, key: 'Respirasi sel | Respirasi', weight: 3, rubric: 'Proses pelepasan energi dari glukosa.', caseSensitive: false },
+            { num: 2, key: 'Stomata | Mulut daun', weight: 3, rubric: 'Lubang pertukaran gas pada daun.', caseSensitive: false }
+          ],
+          essayKeys: [
+            { num: 1, rubric: 'Menjelaskan perbedaan reaksi terang dan reaksi gelap fotosintesis.', maxScore: 10, boxHeight: 4 },
+            { num: 2, rubric: 'Menjelaskan upaya pencegahan eutrofikasi pada ekosistem perairan.', maxScore: 10, boxHeight: 7 }
+          ]
+        }
       },
       sheets: []
     };
@@ -548,6 +909,7 @@
     return {
       schemaVersion: SCHEMA_VERSION,
       activeExamId: bioExam.id,
+      rosters: [bioRoster, akmRoster],
       exams: [bioExam, akmDraft],
       currentReportType: 'daftar-nilai'
     };
@@ -720,6 +1082,10 @@
     createDefaultAnswerKey,
     createExamDraft,
     createDefaultState,
+    parseRosterText,
+    createRoster,
+    matchStudentByAbsen,
+    computeMissingRosterStudents,
     getActiveExam,
     isExamEditable,
     duplicateExamAsDraft,

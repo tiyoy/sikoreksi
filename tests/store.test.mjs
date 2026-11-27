@@ -5,21 +5,26 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const store = require('../js/store.js');
 
-test('createDefaultState initializes valid v2 SIKOREKSI multi-exam defaults', () => {
+test('createDefaultState initializes valid v3 SIKOREKSI multi-exam and roster defaults', () => {
   const state = store.createDefaultState();
   assert.equal(store.DB_NAME, 'SIKOREKSI_DB');
   assert.equal(store.FALLBACK_KEY, 'SIKOREKSI_STATE_FALLBACK');
-  assert.equal(store.SCHEMA_VERSION, 2);
-  assert.equal(state.schemaVersion, 2);
+  assert.equal(store.SCHEMA_VERSION, 3);
+  assert.equal(state.schemaVersion, 3);
+  assert.deepEqual(state.rosters, []);
   assert.equal(state.exams.length, 1);
   assert.equal(state.activeExamId, state.exams[0].id);
 
   const exam = store.getActiveExam(state);
+  assert.equal(exam.rosterId, null);
   assert.equal(exam.answerKey.pgCount, 10);
   assert.equal(exam.answerKey.essayCount, 2);
   assert.equal(exam.answerKey.optionsCount, 5);
   assert.equal(exam.answerKey.kktp, 75);
   assert.equal(exam.answerKey.ljkOptionShape, 'circle');
+  assert.equal(exam.answerKey.ljkIdMode, 'none');
+  assert.equal(exam.answerKey.packetMode, 'single');
+  assert.equal(exam.answerKey.packetB, null);
   assert.equal(exam.answerKey.pgKompleksScoring, 'partial');
   assert.equal(exam.answerKey.defaultEssayBoxHeight, 4);
   assert.equal(exam.answerKey.pgKeys.length, 10);
@@ -86,10 +91,16 @@ test('validateAndNormalizeState auto-migrates v1 backups to v2 and rejects malfo
 
   const migrated = store.validateAndNormalizeState(legacyV1);
   assert.ok(migrated);
-  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.schemaVersion, 3);
+  assert.deepEqual(migrated.rosters, []);
   assert.equal(migrated.exams.length, 1);
 
   const exam = store.getActiveExam(migrated);
+  assert.equal(exam.rosterId, null);
+  assert.equal(exam.answerKey.ljkIdMode, 'none');
+  assert.equal(exam.answerKey.packetMode, 'single');
+  assert.equal(exam.sheets[0].detectedRotation, 0);
+  assert.equal(exam.sheets[0].packet, 'A');
   assert.equal(exam.examInfo.studentsCount, 500);
   assert.equal(exam.answerKey.kktp, 0);
   assert.equal(exam.answerKey.pgKeys[0].key, 'A');
@@ -145,4 +156,116 @@ test('createSampleState includes 5 Biology verified students AND an editable 6-t
   assert.ok(draftExam.answerKey.menjodohkanKeys.length > 0);
   assert.ok(draftExam.answerKey.isianSingkatKeys.length > 0);
   assert.ok(draftExam.answerKey.essayKeys.length > 0);
+  assert.equal(draftExam.answerKey.ljkIdMode, 'binary');
+  assert.equal(draftExam.answerKey.packetMode, 'ab');
+  assert.ok(draftExam.answerKey.packetB);
+  assert.equal(sample.rosters.length, 2);
+  assert.ok(bioExam.rosterId);
+  assert.ok(draftExam.rosterId);
+});
+
+test('parseRosterText handles Excel tab, semicolon, CSV, headers, duplicates, CRLF, and special text safely', () => {
+  const messy = [
+    'No\tNama Siswa\tNISN',
+    '1\tAhmad Fauzi\t001234',
+    '02; Bella Permata; 001235',
+    '2, Duplicate Absen, 001236',
+    '',
+    '  Candra <script>alert(1)</script>  ',
+    '300\tOver Limit Absen\t009'
+  ].join('\r\n');
+
+  const students = store.parseRosterText(messy);
+  assert.equal(students.length, 5);
+  assert.deepEqual(
+    students.map(s => s.absen),
+    [1, 2, 3, 4, 255]
+  );
+  assert.equal(students[0].name, 'Ahmad Fauzi');
+  assert.equal(students[0].nisn, '001234');
+  assert.equal(students[1].name, 'Bella Permata');
+  assert.equal(students[2].name, 'Duplicate Absen');
+  assert.equal(students[3].name, 'Candra <script>alert(1)</script>');
+  assert.equal(students[4].name, 'Over Limit Absen');
+});
+
+test('matchStudentByAbsen and computeMissingRosterStudents reconcile scanned sheets with class roster', () => {
+  const roster = store.createRoster('XI MIPA 2', [
+    { absen: 1, name: 'Ahmad Fauzi', nisn: '001' },
+    { absen: 2, name: 'Bella Permata', nisn: '002' },
+    { absen: 3, name: 'Candra Wijaya', nisn: '003' },
+    { absen: 4, name: 'Dina Maharani', nisn: '004' }
+  ]);
+
+  assert.equal(store.matchStudentByAbsen(roster, 2).name, 'Bella Permata');
+  assert.equal(store.matchStudentByAbsen(roster, 99), null);
+
+  const sheets = [
+    { id: 's1', rosterStudentId: roster.students[0].id, studentName: 'Ahmad Fauzi', detectedAbsen: 1 },
+    { id: 's2', rosterStudentId: null, studentName: 'bella permata', detectedAbsen: null },
+    { id: 's3', rosterStudentId: null, studentName: 'Lain', detectedAbsen: 4 }
+  ];
+
+  const missing = store.computeMissingRosterStudents(roster, sheets);
+  assert.equal(missing.length, 1);
+  assert.equal(missing[0].absen, 3);
+  assert.equal(missing[0].name, 'Candra Wijaya');
+});
+
+test('validateAndNormalizeState migrates v2 multi-exam backups to v3 without losing data', () => {
+  const legacyV2 = {
+    schemaVersion: 2,
+    activeExamId: 'ex_v2',
+    currentReportType: 'analisis-soal',
+    exams: [
+      {
+        id: 'ex_v2',
+        examInfo: { school: 'SMAN 2', teacher: 'Ibu Rina', subject: 'Kimia', className: 'X 1' },
+        answerKey: {
+          kktp: 70,
+          optionsCount: 4,
+          pgKeys: [{ num: 1, key: 'B', weight: 2 }],
+          essayKeys: []
+        },
+        sheets: [
+          { id: 'sh1', verified: true, studentName: 'Sari', pgAnswers: ['B'] }
+        ]
+      }
+    ]
+  };
+
+  const migrated = store.validateAndNormalizeState(legacyV2);
+  assert.ok(migrated);
+  assert.equal(migrated.schemaVersion, 3);
+  assert.deepEqual(migrated.rosters, []);
+  assert.equal(migrated.exams[0].rosterId, null);
+  assert.equal(migrated.exams[0].answerKey.ljkIdMode, 'none');
+  assert.equal(migrated.exams[0].answerKey.packetMode, 'single');
+  assert.equal(migrated.exams[0].answerKey.packetB, null);
+  assert.equal(migrated.exams[0].sheets[0].packet, 'A');
+  assert.equal(migrated.exams[0].sheets[0].detectedRotation, 0);
+  assert.equal(migrated.exams[0].sheets[0].idConfidence, 'none');
+});
+
+test('v3 review regression: parseRosterText handles leading blank lines & quoted CSV; computeMissingRosterStudents avoids studentNumber collisions', () => {
+  const withLeadingBlank = '\r\n\r\nNo\tNama Siswa\tNISN\r\n"1","Ahmad, S.Pd","006"\r\n"2","Bella ""B"" Sari","002"';
+  const parsed = store.parseRosterText(withLeadingBlank);
+  assert.equal(parsed.length, 2, 'Header after leading blank line must be skipped, not imported as a student');
+  assert.equal(parsed[0].absen, 1);
+  assert.equal(parsed[0].name, 'Ahmad, S.Pd');
+  assert.equal(parsed[0].nisn, '006');
+  assert.equal(parsed[1].absen, 2);
+  assert.equal(parsed[1].name, 'Bella "B" Sari');
+
+  // Student #1 has NISN '006' copied into sheet.studentNumber; student #6 has NOT submitted -> must remain missing!
+  const roster = store.createRoster('XI IPA', [
+    { id: 'stu1', absen: 1, name: 'Ahmad', nisn: '006' },
+    { id: 'stu6', absen: 6, name: 'Fajar', nisn: '012' }
+  ]);
+  const sheets = [
+    { id: 'sh1', rosterStudentId: 'stu1', detectedAbsen: 1, studentName: 'Ahmad', studentNumber: '006' }
+  ];
+  const missing = store.computeMissingRosterStudents(roster, sheets);
+  assert.equal(missing.length, 1, '3-digit studentNumber on already-matched student must not hide missing student #6');
+  assert.equal(missing[0].absen, 6);
 });

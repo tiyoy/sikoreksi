@@ -68,17 +68,129 @@
       pgkOptions: optionLetters(cfg.pgKompleksOptionsCount, 3, 6, 5),
       bsOptions: ['B', 'S'],
       jodohOptions: optionLetters(cfg.menjodohkanOptionsCount, 2, 8, 5),
-      markStyle: cfg.markStyle || 'auto'
+      markStyle: cfg.markStyle || 'auto',
+      ljkIdMode: ['none', 'binary', 'bubble2'].includes(cfg.ljkIdMode) ? cfg.ljkIdMode : 'none',
+      packetMode: cfg.packetMode === 'ab' ? 'ab' : 'single'
     };
+  }
+
+  function encodeBinaryStrip(absenInt, packet) {
+    const n = Math.max(1, Math.min(255, parseInt(absenInt, 10) || 1));
+    const pktBit = packet === 'B' ? 1 : 0;
+    const bits = [1];
+    let parity = 0;
+    for (let shift = 7; shift >= 0; shift--) {
+      const b = (n >> shift) & 1;
+      bits.push(b);
+      parity ^= b;
+    }
+    bits.push(pktBit);
+    parity ^= pktBit;
+    bits.push(parity);
+    bits.push(1);
+    return bits;
+  }
+
+  function decodeBinaryStrip(bitDarkRatios) {
+    if (!Array.isArray(bitDarkRatios) || bitDarkRatios.length !== 12) {
+      return { absen: null, packet: 'A', valid: false, confidence: 'unclear' };
+    }
+    const sync0 = Number(bitDarkRatios[0]) || 0;
+    const sync11 = Number(bitDarkRatios[11]) || 0;
+    if (sync0 < 0.35 || sync11 < 0.35) {
+      return { absen: null, packet: 'A', valid: false, confidence: 'unclear' };
+    }
+    const mid = ((sync0 + sync11) / 2) * 0.45;
+    const bits = [];
+    let xor = 0;
+    for (let i = 1; i <= 10; i++) {
+      const b = (Number(bitDarkRatios[i]) || 0) >= mid ? 1 : 0;
+      bits.push(b);
+      xor ^= b;
+    }
+    if (xor !== 0) {
+      return { absen: null, packet: 'A', valid: false, confidence: 'unclear' };
+    }
+    let absen = 0;
+    for (let i = 0; i < 8; i++) {
+      absen = (absen << 1) | bits[i];
+    }
+    const packet = bits[8] === 1 ? 'B' : 'A';
+    if (absen < 1 || absen > 255) {
+      return { absen: null, packet: 'A', valid: false, confidence: 'unclear' };
+    }
+    return { absen, packet, valid: true, confidence: 'ok' };
+  }
+
+  function buildOmrHeaderZones(ljkIdMode, packetMode) {
+    let binaryStrip = null;
+    const idBubbleRows = [];
+    const packetCells = [];
+    let padYTop = 0.06;
+
+    if (ljkIdMode === 'binary') {
+      const uStart = 0.16;
+      const uEnd = 0.84;
+      const step = (uEnd - uStart) / 11;
+      const cells = Array.from({ length: 12 }, (_, idx) => ({
+        bitIndex: idx,
+        u: uStart + idx * step,
+        v: 0.055,
+        rU: 0.017,
+        rV: 0.015
+      }));
+      binaryStrip = { v: 0.055, xLeft: 0.055, cells };
+      padYTop = 0.125;
+    } else if (ljkIdMode === 'bubble2') {
+      const hasPacket = packetMode === 'ab';
+      const uStart = hasPacket ? 0.23 : 0.24;
+      const uEnd = hasPacket ? 0.74 : 0.89;
+      const step = (uEnd - uStart) / 9;
+      const rU = Math.min(step * 0.34, 0.020);
+      const rV = 0.016;
+      const digits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+      idBubbleRows.push({
+        role: 'tens',
+        label: 'ABSEN PULUHAN',
+        v: 0.065,
+        xLeft: 0.055,
+        cells: digits.map((d, idx) => ({ opt: d, u: uStart + idx * step, v: 0.065, rU, rV }))
+      });
+      idBubbleRows.push({
+        role: 'ones',
+        label: 'ABSEN SATUAN',
+        v: 0.125,
+        xLeft: 0.055,
+        cells: digits.map((d, idx) => ({ opt: d, u: uStart + idx * step, v: 0.125, rU, rV }))
+      });
+      if (hasPacket) {
+        packetCells.push(
+          { opt: 'A', u: 0.845, v: 0.095, rU: 0.019, rV: 0.018 },
+          { opt: 'B', u: 0.915, v: 0.095, rU: 0.019, rV: 0.018 }
+        );
+      }
+      padYTop = 0.185;
+    } else if (packetMode === 'ab') {
+      packetCells.push(
+        { opt: 'A', u: 0.34, v: 0.062, rU: 0.020, rV: 0.018 },
+        { opt: 'B', u: 0.45, v: 0.062, rU: 0.020, rV: 0.018 }
+      );
+      padYTop = 0.12;
+    }
+
+    return { binaryStrip, idBubbleRows, packetCells, padYTop };
   }
 
   /**
    * Builds deterministic normalized coordinates inside the [0,1]x[0,1] 4-fiducial frame
-   * covering all active OMR sections (PG, PG Kompleks, Benar/Salah, Menjodohkan).
-   * When only PG is active, coordinates match v1 getBubbleNormalizedPos() 100%.
+   * covering optional ID/Packet header zones and all active OMR sections.
+   * When only PG is active with ljkIdMode='none' & packetMode='single', coordinates match v1/v2 100%.
    */
   function buildUnifiedOmrLayout(configOrKey) {
     const c = extractOmrCounts(configOrKey);
+    const zone = buildOmrHeaderZones(c.ljkIdMode, c.packetMode);
+    const hasHeaderZone = Boolean(zone.binaryStrip || zone.idBubbleRows.length || zone.packetCells.length);
+
     const activeSections = [];
     if (c.pgCount > 0) {
       activeSections.push({ key: 'pg', title: 'PILIHAN GANDA', count: c.pgCount, options: c.pgOptions, multiSelect: false });
@@ -93,8 +205,8 @@
       activeSections.push({ key: 'menjodohkan', title: 'MENJODOHKAN', count: c.menjodohkanCount, options: c.jodohOptions, multiSelect: false });
     }
 
-    // Legacy 100% identical path when only PG exists
-    if (activeSections.length === 1 && activeSections[0].key === 'pg') {
+    // Legacy 100% identical path when only PG exists AND no v3 header zone is enabled
+    if (activeSections.length === 1 && activeSections[0].key === 'pg' && !hasHeaderZone) {
       const legacy = computeLjkLayout(c.pgCount, c.pgOptions.length);
       const rows = [];
       for (let q = 0; q < c.pgCount; q++) {
@@ -117,13 +229,17 @@
       return {
         cols: legacy.cols,
         rowsPerCol: legacy.rowsPerCol,
+        padYTop: zone.padYTop,
+        binaryStrip: null,
+        idBubbleRows: [],
+        packetCells: [],
         sections: activeSections,
         headers: [],
         rows
       };
     }
 
-    // Unified multi-section packing into slots (header slot + question slots)
+    // Unified packing into slots (header slot + question slots) below padYTop
     const slots = [];
     activeSections.forEach(sec => {
       slots.push({ kind: 'header', section: sec.key, title: sec.title, options: sec.options });
@@ -141,7 +257,17 @@
     });
 
     if (slots.length === 0) {
-      return { cols: 1, rowsPerCol: 0, sections: [], headers: [], rows: [] };
+      return {
+        cols: 1,
+        rowsPerCol: 0,
+        padYTop: zone.padYTop,
+        binaryStrip: zone.binaryStrip,
+        idBubbleRows: zone.idBubbleRows,
+        packetCells: zone.packetCells,
+        sections: [],
+        headers: [],
+        rows: []
+      };
     }
 
     const maxPerCol = 22;
@@ -149,9 +275,10 @@
     const rowsPerCol = Math.ceil(slots.length / cols);
 
     const padX = 0.055;
-    const padY = 0.06;
+    const padYTop = zone.padYTop;
+    const padYBot = 0.055;
     const usableW = 1 - 2 * padX;
-    const usableH = 1 - 2 * padY;
+    const usableH = Math.max(0.25, 1 - padYTop - padYBot);
     const colGap = cols > 1 ? 0.028 : 0;
     const colW = (usableW - colGap * (cols - 1)) / cols;
     const rowStep = usableH / Math.max(1, rowsPerCol);
@@ -166,7 +293,7 @@
       const labelW = colW * 0.22;
       const optSpan = colW - labelW;
       const optStep = optSpan / slot.options.length;
-      const v = padY + (slotRow + 0.5) * rowStep;
+      const v = padYTop + (slotRow + 0.5) * rowStep;
 
       if (slot.kind === 'header') {
         headers.push({
@@ -207,7 +334,17 @@
       });
     });
 
-    return { cols, rowsPerCol, sections: activeSections, headers, rows };
+    return {
+      cols,
+      rowsPerCol,
+      padYTop,
+      binaryStrip: zone.binaryStrip,
+      idBubbleRows: zone.idBubbleRows,
+      packetCells: zone.packetCells,
+      sections: activeSections,
+      headers,
+      rows
+    };
   }
 
   function toGrayscale(imageData) {
@@ -267,46 +404,110 @@
     const rx1 = Math.min(width - 1, maxX + 2);
     const ry1 = Math.min(height - 1, maxY + 2);
 
-    let exMinX = rx1;
-    let exMaxX = rx0;
-    let exMinY = ry1;
-    let exMaxY = ry0;
     let darkTotal = 0;
+    let sumX = 0;
+    let sumY = 0;
+    const darkPts = [];
 
     for (let y = ry0; y <= ry1; y++) {
       const rowOff = y * width;
       for (let x = rx0; x <= rx1; x++) {
         if (gray[rowOff + x] < darkThreshold) {
           darkTotal++;
-          if (x < exMinX) exMinX = x;
-          if (x > exMaxX) exMaxX = x;
-          if (y < exMinY) exMinY = y;
-          if (y > exMaxY) exMaxY = y;
+          sumX += x;
+          sumY += y;
+          darkPts.push(x, y);
         }
       }
     }
 
-    if (darkTotal === 0 || exMaxX <= exMinX || exMaxY <= exMinY) {
-      return { exactFill: 0, cornerDark: 0 };
+    if (darkTotal < 16) {
+      return { exactFill: 0, cornerDark: 0, isSquare: false };
     }
 
-    const bw = exMaxX - exMinX + 1;
-    const bh = exMaxY - exMinY + 1;
-    const exactFill = darkTotal / (bw * bh);
+    const cx = sumX / darkTotal;
+    const cy = sumY / darkTotal;
 
-    const probes = [
-      [exMinX + 1, exMinY + 1],
-      [exMaxX - 1, exMinY + 1],
-      [exMaxX - 1, exMaxY - 1],
-      [exMinX + 1, exMaxY - 1]
-    ];
-    let darkCorners = 0;
-    for (let i = 0; i < probes.length; i++) {
-      const px = Math.max(0, Math.min(width - 1, probes[i][0]));
-      const py = Math.max(0, Math.min(height - 1, probes[i][1]));
-      if (gray[py * width + px] < darkThreshold) darkCorners++;
+    // 2nd-order central moments (rotation + perspective aspect-ratio invariant)
+    let mu20 = 0;
+    let mu02 = 0;
+    let mu11 = 0;
+    for (let i = 0; i < darkPts.length; i += 2) {
+      const dx = darkPts[i] - cx;
+      const dy = darkPts[i + 1] - cy;
+      mu20 += dx * dx;
+      mu02 += dy * dy;
+      mu11 += dx * dy;
     }
-    return { exactFill, cornerDark: darkCorners / 4 };
+    mu20 /= darkTotal;
+    mu02 /= darkTotal;
+    mu11 /= darkTotal;
+
+    const trace = mu20 + mu02;
+    const disc = Math.sqrt(Math.max(0, (mu20 - mu02) * (mu20 - mu02) + 4 * mu11 * mu11));
+    const lam1 = (trace + disc) / 2;
+    const lam2 = (trace - disc) / 2;
+    if (lam1 < 1 || lam2 < 1) {
+      return { exactFill: 0, cornerDark: 0, isSquare: false };
+    }
+
+    // Principal eigenvector angle & eigenvalues (full affine-invariant whitening C^(-1/2))
+    const theta = 0.5 * Math.atan2(2 * mu11, mu20 - mu02);
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    const s1 = Math.sqrt(lam1);
+    const s2 = Math.sqrt(lam2);
+
+    // Check moment-area consistency: solid parallelogram/square has darkTotal / (12 * sqrt(lam1*lam2)) = 1.0
+    const rectAreaRatio = darkTotal / Math.max(1, 12 * s1 * s2);
+    if (rectAreaRatio < 0.75 || rectAreaRatio > 1.22) {
+      return { exactFill: 0, cornerDark: 0, isSquare: false };
+    }
+
+    // Affine-invariant Mahalanobis distance q = u^2 + v^2:
+    // - ANY solid circle / ellipse (any rotation, stretch, shear) has max(q) = 4.0 -> cornerTail(q > 4.25) ~= 0.00!
+    // - ANY solid square / rotated square / sheared parallelogram has max(q) = 6.0 -> cornerTail(q > 4.25) ~= 0.12..0.18!
+    let cornerTailCount = 0;
+    const qVals = new Float32Array(darkTotal);
+    for (let i = 0, p = 0; i < darkPts.length; i += 2, p++) {
+      const dx = darkPts[i] - cx;
+      const dy = darkPts[i + 1] - cy;
+      const u = (dx * cosT + dy * sinT) / s1;
+      const v = (-dx * sinT + dy * cosT) / s2;
+      const q = u * u + v * v;
+      qVals[p] = q;
+      if (q > 4.25) cornerTailCount++;
+    }
+    qVals.sort();
+    const q98 = qVals[Math.min(qVals.length - 1, Math.floor(qVals.length * 0.98))];
+    const cornerTail = cornerTailCount / darkTotal;
+
+    // Verify solid interior core (whitened ellipse q <= 1.6 is strictly inside any solid square)
+    let innerTotal = 0;
+    let innerDark = 0;
+    const steps = 4;
+    for (let iy = -steps; iy <= steps; iy++) {
+      const v = (iy / steps) * 1.2;
+      for (let ix = -steps; ix <= steps; ix++) {
+        const u = (ix / steps) * 1.2;
+        if (u * u + v * v > 1.6) continue;
+        const px = Math.round(cx + (u * s1) * cosT - (v * s2) * sinT);
+        const py = Math.round(cy + (u * s1) * sinT + (v * s2) * cosT);
+        if (px < 0 || px >= width || py < 0 || py >= height) continue;
+        innerTotal++;
+        if (gray[py * width + px] < darkThreshold) innerDark++;
+      }
+    }
+    const solidInnerFill = innerTotal > 0 ? innerDark / innerTotal : 0;
+
+    // Reject circles (q98 <= 4.05, cornerTail < 0.02) and hollow/noisy shapes (solidInnerFill < 0.85, q98 > 7.5)
+    const isSquare = solidInnerFill >= 0.85 && cornerTail >= 0.045 && q98 >= 4.45 && q98 <= 7.5;
+    const cornerQuality = Math.min(1, cornerTail / 0.14);
+    return {
+      exactFill: solidInnerFill,
+      cornerDark: cornerQuality,
+      isSquare
+    };
   }
 
   function findSquareBlobsInRegion(gray, width, height, darkThreshold, region) {
@@ -394,12 +595,12 @@
           bw >= minSidePx && bh >= minSidePx &&
           bw <= maxSidePx && bh <= maxSidePx &&
           aspect >= 0.65 && aspect <= 1.55 &&
-          fillRatio >= 0.72
+          fillRatio >= 0.48
         ) {
           const sq = evaluateSquareCandidate(
             gray, width, height, darkThreshold, minPxX, maxPxX, minPxY, maxPxY
           );
-          if (sq.exactFill >= 0.82 && sq.cornerDark >= 0.75) {
+          if (sq.isSquare) {
             candidates.push({
               x: Number((sumX / count).toFixed(2)),
               y: Number((sumY / count).toFixed(2)),
@@ -426,38 +627,7 @@
     return Math.abs(s) / 2;
   }
 
-  function detectFiducialCorners(imageData) {
-    if (!imageData || !imageData.width || !imageData.height || !imageData.data) return null;
-    const { width, height } = imageData;
-    const { gray, minVal, maxVal } = toGrayscale(imageData);
-
-    if (maxVal - minVal < 45) return null;
-
-    const otsu = computeOtsuThreshold(gray);
-    const adaptiveDark = Math.round(minVal + (maxVal - minVal) * 0.45);
-    const darkThreshold = Math.min(otsu, Math.max(85, adaptiveDark));
-
-    const leftBlobs = findSquareBlobsInRegion(gray, width, height, darkThreshold, {
-      x0: 0,
-      y0: 0,
-      x1: width * 0.30,
-      y1: height - 1
-    });
-    const rightBlobs = findSquareBlobsInRegion(gray, width, height, darkThreshold, {
-      x0: width * 0.70,
-      y0: 0,
-      x1: width - 1,
-      y1: height - 1
-    });
-
-    if (leftBlobs.length < 2 || rightBlobs.length < 2) return null;
-
-    const rankBlob = (b) => b.cornerDark * 2 + b.fillRatio;
-    leftBlobs.sort((a, b) => rankBlob(b) - rankBlob(a));
-    rightBlobs.sort((a, b) => rankBlob(b) - rankBlob(a));
-    const L = leftBlobs.slice(0, 10);
-    const R = rightBlobs.slice(0, 10);
-
+  function searchQuadFromBlobs(L, R, width, height) {
     let bestQuad = null;
     let bestScore = -Infinity;
 
@@ -465,48 +635,58 @@
       for (let j = i + 1; j < L.length; j++) {
         const tl = L[i].y < L[j].y ? L[i] : L[j];
         const bl = L[i].y < L[j].y ? L[j] : L[i];
-        const leftH = bl.y - tl.y;
+        const leftH = Math.hypot(bl.x - tl.x, bl.y - tl.y);
         if (leftH < height * 0.18) continue;
 
         for (let k = 0; k < R.length; k++) {
           for (let m = k + 1; m < R.length; m++) {
             const tr = R[k].y < R[m].y ? R[k] : R[m];
             const br = R[k].y < R[m].y ? R[m] : R[k];
-            const rightH = br.y - tr.y;
+            if (tr.x <= tl.x || br.x <= bl.x) continue;
+            const rightH = Math.hypot(br.x - tr.x, br.y - tr.y);
             if (rightH < height * 0.18) continue;
 
-            const areas = [tl.area, tr.area, br.area, bl.area];
-            const areaConsistency = Math.min(...areas) / Math.max(1, Math.max(...areas));
-            if (areaConsistency < 0.42) continue;
+            // De-foreshorten observed corner areas via exact projective Jacobian (w^3)
+            const qH = computeHomography({ tl, tr, br, bl });
+            const normCornerAreas = [
+              tl.area * Math.pow(Math.max(0.25, qH[8]), 3),
+              tr.area * Math.pow(Math.max(0.25, qH[6] + qH[8]), 3),
+              br.area * Math.pow(Math.max(0.25, qH[6] + qH[7] + qH[8]), 3),
+              bl.area * Math.pow(Math.max(0.25, qH[7] + qH[8]), 3)
+            ];
+            const areasSorted = normCornerAreas.slice().sort((a, b) => a - b);
+            const smallThreeRatio = areasSorted[0] / Math.max(1, areasSorted[2]);
+            const maxToMedian = areasSorted[3] / Math.max(1, areasSorted[1]);
+            if (smallThreeRatio < 0.35 || maxToMedian > 3.2) continue;
 
             const topW = Math.hypot(tr.x - tl.x, tr.y - tl.y);
             const botW = Math.hypot(br.x - bl.x, br.y - bl.y);
-            if (topW < width * 0.45 || botW < width * 0.45) continue;
+            if (topW < width * 0.35 || botW < width * 0.35) continue;
 
             const wRatio = Math.min(topW, botW) / Math.max(topW, botW);
             const hRatio = Math.min(leftH, rightH) / Math.max(leftH, rightH);
-            if (wRatio < 0.72 || hRatio < 0.72) continue;
+            if (wRatio < 0.55 || hRatio < 0.55) continue;
 
             const topSlope = Math.abs(tr.y - tl.y) / topW;
             const botSlope = Math.abs(br.y - bl.y) / botW;
-            if (topSlope > 0.25 || botSlope > 0.25) continue;
+            if (topSlope > 0.30 || botSlope > 0.30) continue;
 
             const area = quadArea(tl, tr, br, bl);
             if (area < width * height * 0.12) continue;
 
             const squareQuality = (tl.cornerDark + tr.cornerDark + br.cornerDark + bl.cornerDark) / 4;
             const fillQuality = (tl.fillRatio + tr.fillRatio + br.fillRatio + bl.fillRatio) / 4;
-            const rectQuality = wRatio + hRatio + areaConsistency - (topSlope + botSlope) * 2;
+            const rectQuality = wRatio + hRatio + smallThreeRatio - (topSlope + botSlope) * 2;
             const areaBonus = (area / (width * height)) * 1.2;
             const totalScore = squareQuality * 3 + fillQuality * 2 + rectQuality * 2 + areaBonus;
 
             if (totalScore > bestScore) {
               bestScore = totalScore;
               bestQuad = {
-                tl: { x: tl.x, y: tl.y },
-                tr: { x: tr.x, y: tr.y },
-                br: { x: br.x, y: br.y },
-                bl: { x: bl.x, y: bl.y }
+                tl: { x: tl.x, y: tl.y, area: tl.area },
+                tr: { x: tr.x, y: tr.y, area: tr.area },
+                br: { x: br.x, y: br.y, area: br.area },
+                bl: { x: bl.x, y: bl.y, area: bl.area }
               };
             }
           }
@@ -517,15 +697,213 @@
     return bestQuad;
   }
 
-  function bilinearMap(corners, u, v) {
-    const wTL = (1 - u) * (1 - v);
-    const wTR = u * (1 - v);
-    const wBR = u * v;
-    const wBL = (1 - u) * v;
+  function detectFiducialCorners(imageData) {
+    if (!imageData || !imageData.width || !imageData.height || !imageData.data) return null;
+    const { width, height } = imageData;
+    const { gray, minVal, maxVal } = toGrayscale(imageData);
+
+    if (maxVal - minVal < 45) return null;
+
+    const otsu = computeOtsuThreshold(gray);
+    const adaptiveDark = Math.round(minVal + (maxVal - minVal) * 0.45);
+    const darkThreshold = Math.min(otsu, Math.max(85, adaptiveDark));
+    const rankBlob = (b) => b.cornerDark * 2 + b.fillRatio;
+
+    // Fast primary pass: edges 0..32% and 68..100%
+    const leftBlobs = findSquareBlobsInRegion(gray, width, height, darkThreshold, {
+      x0: 0,
+      y0: 0,
+      x1: width * 0.32,
+      y1: height - 1
+    });
+    const rightBlobs = findSquareBlobsInRegion(gray, width, height, darkThreshold, {
+      x0: width * 0.68,
+      y0: 0,
+      x1: width - 1,
+      y1: height - 1
+    });
+
+    if (leftBlobs.length >= 2 && rightBlobs.length >= 2) {
+      leftBlobs.sort((a, b) => rankBlob(b) - rankBlob(a));
+      rightBlobs.sort((a, b) => rankBlob(b) - rankBlob(a));
+      const primary = searchQuadFromBlobs(leftBlobs.slice(0, 10), rightBlobs.slice(0, 10), width, height);
+      if (primary) return primary;
+    }
+
+    // Fallback pass for 90/270-degree rotated sheets with essay block on left or right
+    const wideLeft = findSquareBlobsInRegion(gray, width, height, darkThreshold, {
+      x0: 0,
+      y0: 0,
+      x1: width * 0.52,
+      y1: height - 1
+    });
+    const wideRight = findSquareBlobsInRegion(gray, width, height, darkThreshold, {
+      x0: width * 0.48,
+      y0: 0,
+      x1: width - 1,
+      y1: height - 1
+    });
+    if (wideLeft.length < 2 || wideRight.length < 2) return null;
+    wideLeft.sort((a, b) => rankBlob(b) - rankBlob(a));
+    wideRight.sort((a, b) => rankBlob(b) - rankBlob(a));
+    return searchQuadFromBlobs(wideLeft.slice(0, 12), wideRight.slice(0, 12), width, height);
+  }
+
+  /**
+   * Detects asymmetric enlarged Top-Left fiducial (24x24 vs 18x18) and cyclically
+   * rotates corner order so TL is always the true document top-left before Homography.
+   * Returns CSS clockwise rotation degrees (0 | 90 | 180 | 270) to render image upright.
+   */
+  function orientFiducialCorners(corners) {
+    if (!corners || !corners.tl || !corners.tr || !corners.br || !corners.bl) {
+      return { corners, detectedRotation: 0 };
+    }
+    const pts = [corners.tl, corners.tr, corners.br, corners.bl];
+    const hasAreas = pts.every(p => Number.isFinite(p.area) && p.area > 0);
+    if (!hasAreas) {
+      return { corners, detectedRotation: 0 };
+    }
+
+    // Factor out projective perspective foreshortening using exact Homography w^3 Jacobian scale
+    const H = computeHomography(corners);
+    const uvCorners = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const normAreas = pts.map((p, idx) => {
+      const wVal = Math.max(0.25, H[6] * uvCorners[idx][0] + H[7] * uvCorners[idx][1] + H[8]);
+      return p.area * wVal * wVal * wVal;
+    });
+
+    let maxIdx = 0;
+    for (let i = 1; i < 4; i++) {
+      if (normAreas[i] > normAreas[maxIdx]) maxIdx = i;
+    }
+    const others = normAreas.filter((_, i) => i !== maxIdx).sort((a, b) => a - b);
+    const medianOther = others[1];
+    if (normAreas[maxIdx] < 1.38 * medianOther) {
+      return { corners, detectedRotation: 0 };
+    }
+
+    const rotMap = [0, 270, 180, 90];
     return {
-      x: wTL * corners.tl.x + wTR * corners.tr.x + wBR * corners.br.x + wBL * corners.bl.x,
-      y: wTL * corners.tl.y + wTR * corners.tr.y + wBR * corners.br.y + wBL * corners.bl.y
+      corners: {
+        tl: pts[maxIdx],
+        tr: pts[(maxIdx + 1) % 4],
+        br: pts[(maxIdx + 2) % 4],
+        bl: pts[(maxIdx + 3) % 4]
+      },
+      detectedRotation: rotMap[maxIdx]
     };
+  }
+
+  /**
+   * Closed-form 3x3 projective homography mapping unit square [0,1]x[0,1]
+   * onto arbitrary convex quadrilateral { tl, tr, br, bl }.
+   */
+  function computeHomography(corners) {
+    const x0 = corners.tl.x, y0 = corners.tl.y;
+    const x1 = corners.tr.x, y1 = corners.tr.y;
+    const x2 = corners.br.x, y2 = corners.br.y;
+    const x3 = corners.bl.x, y3 = corners.bl.y;
+
+    const dx1 = x1 - x2;
+    const dx2 = x3 - x2;
+    const sx = x0 - x1 + x2 - x3;
+    const dy1 = y1 - y2;
+    const dy2 = y3 - y2;
+    const sy = y0 - y1 + y2 - y3;
+    const det = dx1 * dy2 - dx2 * dy1;
+
+    const H = new Float64Array(9);
+    if ((Math.abs(sx) < 1e-6 && Math.abs(sy) < 1e-6) || Math.abs(det) < 1e-9) {
+      H[0] = x1 - x0;
+      H[1] = x3 - x0;
+      H[2] = x0;
+      H[3] = y1 - y0;
+      H[4] = y3 - y0;
+      H[5] = y0;
+      H[6] = 0;
+      H[7] = 0;
+      H[8] = 1;
+      return H;
+    }
+
+    const h6 = (sx * dy2 - dx2 * sy) / det;
+    const h7 = (dx1 * sy - sx * dy1) / det;
+    H[0] = x1 - x0 + h6 * x1;
+    H[1] = x3 - x0 + h7 * x3;
+    H[2] = x0;
+    H[3] = y1 - y0 + h6 * y1;
+    H[4] = y3 - y0 + h7 * y3;
+    H[5] = y0;
+    H[6] = h6;
+    H[7] = h7;
+    H[8] = 1;
+    return H;
+  }
+
+  function projectHomography(H, u, v) {
+    const w = H[6] * u + H[7] * v + H[8];
+    const invW = Math.abs(w) > 1e-9 ? 1 / w : 1;
+    return {
+      x: (H[0] * u + H[1] * v + H[2]) * invW,
+      y: (H[3] * u + H[4] * v + H[5]) * invW
+    };
+  }
+
+  function computeLocalCellGeometry(H, u, v, rU, rV) {
+    const p0 = projectHomography(H, u, v);
+    const pR = projectHomography(H, u + rU, v);
+    const pD = projectHomography(H, u, v + rV);
+    const dxU = pR.x - p0.x;
+    const dyU = pR.y - p0.y;
+    const dxV = pD.x - p0.x;
+    const dyV = pD.y - p0.y;
+    const lenU = Math.hypot(dxU, dyU);
+    const lenV = Math.hypot(dxV, dyV);
+    const bubbleR = Math.max(4, Math.min(lenU, lenV));
+    const basis = (lenU > 1e-4 && lenV > 1e-4)
+      ? { ux: dxU / lenU, uy: dyU / lenU, vx: dxV / lenV, vy: dyV / lenV }
+      : { ux: 1, uy: 0, vx: 0, vy: 1 };
+    return { x: p0.x, y: p0.y, bubbleR, lenU, lenV, basis };
+  }
+
+  function computeFrameSharpness(imageDataOrGray, optWidth, optHeight) {
+    let gray;
+    let width;
+    let height;
+    if (imageDataOrGray && imageDataOrGray.data && imageDataOrGray.width && imageDataOrGray.height) {
+      width = imageDataOrGray.width;
+      height = imageDataOrGray.height;
+      gray = toGrayscale(imageDataOrGray).gray;
+    } else if (imageDataOrGray && optWidth && optHeight) {
+      gray = imageDataOrGray;
+      width = optWidth;
+      height = optHeight;
+    } else {
+      return 0;
+    }
+
+    const x0 = Math.max(2, Math.floor(width * 0.12));
+    const x1 = Math.min(width - 3, Math.ceil(width * 0.88));
+    const y0 = Math.max(2, Math.floor(height * 0.12));
+    const y1 = Math.min(height - 3, Math.ceil(height * 0.88));
+
+    let count = 0;
+    let sum = 0;
+    let sumSq = 0;
+    for (let y = y0; y <= y1; y += 2) {
+      const row = y * width;
+      for (let x = x0; x <= x1; x += 2) {
+        const idx = row + x;
+        const lap = 4 * gray[idx] - gray[idx - 1] - gray[idx + 1] - gray[idx - width] - gray[idx + width];
+        sum += lap;
+        sumSq += lap * lap;
+        count++;
+      }
+    }
+    if (count < 4) return 0;
+    const mean = sum / count;
+    const variance = Math.max(0, sumSq / count - mean * mean);
+    return Number(Math.sqrt(variance).toFixed(2));
   }
 
   function sampleLocalPaperReference(gray, width, height, cx, cy, outerR1, outerR2) {
@@ -554,9 +932,10 @@
 
   /**
    * Extracts multi-mark ink features strictly inside the inscribed disk (0.76 * bubbleR)
-   * so neither circular nor rectangular printed outlines leak into the corner zones.
+   * using local tangent basis vectors so checkmarks (✓), crosses (X), and fills (●)
+   * remain accurate across 0/90/180/270 rotations and perspective tilts.
    */
-  function classifyOptionCell(gray, width, height, cx, cy, bubbleR, localThreshold) {
+  function classifyOptionCell(gray, width, height, cx, cy, bubbleR, localThreshold, basis) {
     const half = Math.max(3, bubbleR * 0.76);
     const halfSq = half * half;
     const band = Math.max(1.8, half * 0.30);
@@ -564,10 +943,12 @@
     const outerBound = half * 0.44;
     const outerDiagMin = half * 0.56;
 
-    const yStart = Math.max(0, Math.floor(cy - half));
-    const yEnd = Math.min(height - 1, Math.ceil(cy + half));
-    const xStart = Math.max(0, Math.floor(cx - half));
-    const xEnd = Math.min(width - 1, Math.ceil(cx + half));
+    const ux = basis ? basis.ux : 1;
+    const uy = basis ? basis.uy : 0;
+    const vx = basis ? basis.vx : 0;
+    const vy = basis ? basis.vy : 1;
+
+    const iHalf = Math.ceil(half);
 
     let total = 0;
     let dark = 0;
@@ -591,17 +972,18 @@
 
     let outerTL = 0, outerTR = 0, outerBL = 0, outerBR = 0;
 
-    for (let py = yStart; py <= yEnd; py++) {
-      const dy = py - cy;
+    for (let dy = -iHalf; dy <= iHalf; dy++) {
       const dySq = dy * dy;
-      const rowOff = py * width;
-      for (let px = xStart; px <= xEnd; px++) {
-        const dx = px - cx;
+      for (let dx = -iHalf; dx <= iHalf; dx++) {
         const dSq = dx * dx + dySq;
         if (dSq > halfSq) continue;
 
+        const px = Math.round(cx + dx * ux + dy * vx);
+        const py = Math.round(cy + dx * uy + dy * vy);
+        if (px < 0 || px >= width || py < 0 || py >= height) continue;
+
         total++;
-        const isDark = gray[rowOff + px] < localThreshold;
+        const isDark = gray[py * width + px] < localThreshold;
         if (isDark) {
           dark++;
           if (dx < minDX) minDX = dx;
@@ -738,19 +1120,80 @@
     return { state: 'empty', mark: 'none', strength: feat.darkRatio };
   }
 
+  function resolveSingleSelectCells(cells, H, gray, width, height, otsu, markStyle) {
+    const cellFeatures = cells.map(cell => {
+      const geom = computeLocalCellGeometry(H, cell.u, cell.v, cell.rU, cell.rV);
+      const localPaper = sampleLocalPaperReference(gray, width, height, geom.x, geom.y, geom.bubbleR * 1.25, geom.bubbleR * 1.9);
+      const localThreshold = localPaper !== null
+        ? Math.max(28, Math.min(175, localPaper - Math.max(36, localPaper * 0.42)))
+        : Math.min(otsu, 148);
+      const feat = classifyOptionCell(gray, width, height, geom.x, geom.y, geom.bubbleR, localThreshold, geom.basis);
+      return { opt: cell.opt, feat };
+    });
+
+    const minRatio = cellFeatures.reduce((m, x) => Math.min(m, x.feat.darkRatio), 1);
+    const rowBaseline = minRatio < 0.065 ? minRatio : 0;
+    const classified = cellFeatures.map(x => ({
+      opt: x.opt,
+      ratio: x.feat.darkRatio,
+      ...decideCellMark(x.feat, rowBaseline, markStyle)
+    }));
+
+    const marked = classified.filter(x => x.state === 'marked').sort((a, b) => b.strength - a.strength);
+    const unclear = classified.filter(x => x.state === 'unclear').sort((a, b) => b.ratio - a.ratio);
+
+    let answer = '';
+    let flag = 'empty';
+    let mark = 'none';
+
+    if (marked.length === 1 && unclear.length === 0) {
+      answer = marked[0].opt;
+      flag = 'ok';
+      mark = marked[0].mark;
+    } else if (marked.length >= 2) {
+      const gap = marked[0].ratio - marked[1].ratio;
+      if (marked[0].mark === 'fill' && marked[1].mark === 'fill' && gap >= 0.25 && marked[1].ratio < 0.36) {
+        answer = marked[0].opt;
+        flag = 'ok';
+        mark = 'fill';
+      } else {
+        answer = '';
+        flag = 'double';
+        mark = 'double';
+      }
+    } else if (marked.length === 1 && unclear.length > 0) {
+      const heavySmudge = unclear[0].ratio >= 0.24;
+      if (!heavySmudge && (marked[0].ratio - unclear[0].ratio >= 0.12 || marked[0].mark !== 'fill')) {
+        answer = marked[0].opt;
+        flag = 'ok';
+        mark = marked[0].mark;
+      } else {
+        answer = marked[0].opt;
+        flag = 'unclear';
+        mark = marked[0].mark;
+      }
+    } else if (unclear.length > 0) {
+      answer = unclear[0].opt;
+      flag = 'unclear';
+      mark = unclear[0].mark;
+    }
+
+    return { answer, flag, mark, marked, unclear };
+  }
+
   function sampleUnifiedGridOMR(imageData, configOrKey, corners) {
     const c = extractOmrCounts(configOrKey);
     const layout = buildUnifiedOmrLayout(configOrKey);
     const { width, height } = imageData;
     const { gray } = toGrayscale(imageData);
     const otsu = computeOtsuThreshold(gray);
-
-    const gridW = (Math.hypot(corners.tr.x - corners.tl.x, corners.tr.y - corners.tl.y) +
-      Math.hypot(corners.br.x - corners.bl.x, corners.br.y - corners.bl.y)) / 2;
-    const gridH = (Math.hypot(corners.bl.x - corners.tl.x, corners.bl.y - corners.tl.y) +
-      Math.hypot(corners.br.x - corners.tr.x, corners.br.y - corners.tr.y)) / 2;
+    const H = computeHomography(corners);
 
     const result = {
+      detectedAbsen: null,
+      idConfidence: 'none',
+      packet: 'A',
+      packetConfidence: 'none',
       pgAnswers: Array(c.pgCount).fill(''),
       pgFlags: Array(c.pgCount).fill('empty'),
       pgMarks: Array(c.pgCount).fill('none'),
@@ -766,33 +1209,122 @@
       details: []
     };
 
-    layout.rows.forEach(row => {
-      const cellFeatures = row.cells.map(cell => {
-        const pt = bilinearMap(corners, cell.u, cell.v);
-        const bubbleR = Math.max(4, Math.min(cell.rU * gridW, cell.rV * gridH));
-        const localPaper = sampleLocalPaperReference(gray, width, height, pt.x, pt.y, bubbleR * 1.25, bubbleR * 1.9);
+    // 1. Decode 12-bit binary ID strip (LJK Personalisasi)
+    // Sample paper brightness strictly above/below the rectangular bit cell and
+    // measure dark ratio inside the rectangular bit footprint to avoid self-poisoning on wide aspect ratios.
+    if (layout.binaryStrip && Array.isArray(layout.binaryStrip.cells)) {
+      const bitRatios = layout.binaryStrip.cells.map(cell => {
+        const geom = computeLocalCellGeometry(H, cell.u, cell.v, cell.rU, cell.rV);
+        const { ux, uy, vx, vy } = geom.basis;
+        const hw = Math.max(2, geom.lenU);
+        const hh = Math.max(2, geom.lenV);
+
+        const paperSamples = [];
+        const pStepX = Math.max(1, Math.round(hw * 0.4));
+        const pStepY = Math.max(1, Math.round(hh * 0.4));
+        for (const sign of [-1, 1]) {
+          for (let dy = Math.round(hh * 1.65); dy <= Math.round(hh * 2.85); dy += pStepY) {
+            const sdy = sign * dy;
+            for (let dx = -Math.round(hw * 0.8); dx <= Math.round(hw * 0.8); dx += pStepX) {
+              const px = Math.round(geom.x + dx * ux + sdy * vx);
+              const py = Math.round(geom.y + dx * uy + sdy * vy);
+              if (px >= 0 && px < width && py >= 0 && py < height) {
+                paperSamples.push(gray[py * width + px]);
+              }
+            }
+          }
+        }
+        let localPaper = null;
+        if (paperSamples.length >= 4) {
+          paperSamples.sort((a, b) => a - b);
+          localPaper = paperSamples[Math.floor(paperSamples.length * 0.75)];
+        }
         const localThreshold = localPaper !== null
-          ? Math.max(28, Math.min(175, localPaper - Math.max(36, localPaper * 0.42)))
-          : Math.min(otsu, 148);
+          ? Math.max(28, Math.min(185, localPaper - Math.max(36, localPaper * 0.36)))
+          : Math.min(otsu, 150);
 
-        const feat = classifyOptionCell(gray, width, height, pt.x, pt.y, bubbleR, localThreshold);
-        return { opt: cell.opt, feat };
+        const inW = Math.max(2, Math.floor(hw * 0.65));
+        const inH = Math.max(2, Math.floor(hh * 0.65));
+        let total = 0;
+        let dark = 0;
+        for (let dy = -inH; dy <= inH; dy++) {
+          for (let dx = -inW; dx <= inW; dx++) {
+            const px = Math.round(geom.x + dx * ux + dy * vx);
+            const py = Math.round(geom.y + dx * uy + dy * vy);
+            if (px < 0 || px >= width || py < 0 || py >= height) continue;
+            total++;
+            if (gray[py * width + px] < localThreshold) dark++;
+          }
+        }
+        return total > 0 ? dark / total : 0;
       });
+      const decoded = decodeBinaryStrip(bitRatios);
+      result.detectedAbsen = decoded.absen;
+      result.idConfidence = decoded.confidence;
+      result.packet = decoded.packet;
+      result.packetConfidence = decoded.valid ? 'ok' : 'unclear';
+    }
 
-      const minRatio = cellFeatures.reduce((m, x) => Math.min(m, x.feat.darkRatio), 1);
-      // Cap baseline at empty-cell noise ceiling so all-marked PGK / double-marked 2-option rows never zero out excess
-      const rowBaseline = minRatio < 0.065 ? minRatio : 0;
-      const classified = cellFeatures.map(x => ({
-        opt: x.opt,
-        ratio: x.feat.darkRatio,
-        ...decideCellMark(x.feat, rowBaseline, c.markStyle)
-      }));
+    // 2. Decode 2-digit Absen bubble grid (LJK Umum Fotokopi)
+    if (layout.idBubbleRows && layout.idBubbleRows.length === 2) {
+      const tensRes = resolveSingleSelectCells(layout.idBubbleRows[0].cells, H, gray, width, height, otsu, c.markStyle);
+      const onesRes = resolveSingleSelectCells(layout.idBubbleRows[1].cells, H, gray, width, height, otsu, c.markStyle);
+      if (tensRes.flag === 'ok' && onesRes.flag === 'ok') {
+        const num = parseInt(tensRes.answer, 10) * 10 + parseInt(onesRes.answer, 10);
+        if (num >= 1 && num <= 99) {
+          result.detectedAbsen = num;
+          result.idConfidence = 'ok';
+        } else {
+          result.detectedAbsen = null;
+          result.idConfidence = 'unclear';
+        }
+      } else if (tensRes.flag === 'empty' && onesRes.flag === 'empty') {
+        result.detectedAbsen = null;
+        result.idConfidence = 'none';
+      } else {
+        result.detectedAbsen = null;
+        result.idConfidence = 'unclear';
+      }
+    }
 
-      const marked = classified.filter(x => x.state === 'marked').sort((a, b) => b.strength - a.strength);
-      const unclear = classified.filter(x => x.state === 'unclear').sort((a, b) => b.ratio - a.ratio);
+    // 3. Decode Packet A/B bubble cells (for bubble2 or none+ab)
+    if (layout.packetCells && layout.packetCells.length >= 2) {
+      const pktRes = resolveSingleSelectCells(layout.packetCells, H, gray, width, height, otsu, c.markStyle);
+      if (pktRes.flag === 'ok' && (pktRes.answer === 'A' || pktRes.answer === 'B')) {
+        result.packet = pktRes.answer;
+        result.packetConfidence = 'ok';
+      } else if (pktRes.flag === 'empty') {
+        result.packet = 'A';
+        result.packetConfidence = 'none';
+      } else {
+        result.packet = pktRes.answer === 'B' ? 'B' : 'A';
+        result.packetConfidence = 'unclear';
+      }
+    }
 
+    // 4. Decode all question rows using Homography + tangent-aligned cell sampling
+    layout.rows.forEach(row => {
       if (row.multiSelect) {
-        // PG Kompleks: multiple marked options are valid!
+        const cellFeatures = row.cells.map(cell => {
+          const geom = computeLocalCellGeometry(H, cell.u, cell.v, cell.rU, cell.rV);
+          const localPaper = sampleLocalPaperReference(gray, width, height, geom.x, geom.y, geom.bubbleR * 1.25, geom.bubbleR * 1.9);
+          const localThreshold = localPaper !== null
+            ? Math.max(28, Math.min(175, localPaper - Math.max(36, localPaper * 0.42)))
+            : Math.min(otsu, 148);
+          const feat = classifyOptionCell(gray, width, height, geom.x, geom.y, geom.bubbleR, localThreshold, geom.basis);
+          return { opt: cell.opt, feat };
+        });
+
+        const minRatio = cellFeatures.reduce((m, x) => Math.min(m, x.feat.darkRatio), 1);
+        const rowBaseline = minRatio < 0.065 ? minRatio : 0;
+        const classified = cellFeatures.map(x => ({
+          opt: x.opt,
+          ratio: x.feat.darkRatio,
+          ...decideCellMark(x.feat, rowBaseline, c.markStyle)
+        }));
+        const marked = classified.filter(x => x.state === 'marked').sort((a, b) => b.strength - a.strength);
+        const unclear = classified.filter(x => x.state === 'unclear').sort((a, b) => b.ratio - a.ratio);
+
         const chosen = marked.map(x => x.opt).sort();
         const chosenMarks = chosen.map(opt => {
           const found = marked.find(m => m.opt === opt);
@@ -809,60 +1341,21 @@
         return;
       }
 
-      // Single-select resolution (PG, Benar/Salah, Menjodohkan)
-      let answer = '';
-      let flag = 'empty';
-      let mark = 'none';
-
-      if (marked.length === 1 && unclear.length === 0) {
-        answer = marked[0].opt;
-        flag = 'ok';
-        mark = marked[0].mark;
-      } else if (marked.length >= 2) {
-        // If top fill clearly dominates a secondary borderline artifact, allow gap check only for fill-vs-fill;
-        // two genuine marked options (fill/cross/check) -> double!
-        const gap = marked[0].ratio - marked[1].ratio;
-        if (marked[0].mark === 'fill' && marked[1].mark === 'fill' && gap >= 0.25 && marked[1].ratio < 0.36) {
-          answer = marked[0].opt;
-          flag = 'ok';
-          mark = 'fill';
-        } else {
-          answer = '';
-          flag = 'double';
-          mark = 'double';
-        }
-      } else if (marked.length === 1 && unclear.length > 0) {
-        // Strong single mark dominates only light smudges; heavy smudges (>= 0.24) always flag unclear for review
-        const heavySmudge = unclear[0].ratio >= 0.24;
-        if (!heavySmudge && (marked[0].ratio - unclear[0].ratio >= 0.12 || marked[0].mark !== 'fill')) {
-          answer = marked[0].opt;
-          flag = 'ok';
-          mark = marked[0].mark;
-        } else {
-          answer = marked[0].opt;
-          flag = 'unclear';
-          mark = marked[0].mark;
-        }
-      } else if (unclear.length > 0) {
-        answer = unclear[0].opt;
-        flag = 'unclear';
-        mark = unclear[0].mark;
-      }
-
+      const resolved = resolveSingleSelectCells(row.cells, H, gray, width, height, otsu, c.markStyle);
       if (row.section === 'pg') {
-        result.pgAnswers[row.index] = answer;
-        result.pgFlags[row.index] = flag;
-        result.pgMarks[row.index] = mark;
+        result.pgAnswers[row.index] = resolved.answer;
+        result.pgFlags[row.index] = resolved.flag;
+        result.pgMarks[row.index] = resolved.mark;
       } else if (row.section === 'benarSalah') {
-        result.benarSalahAnswers[row.index] = answer;
-        result.benarSalahFlags[row.index] = flag;
-        result.benarSalahMarks[row.index] = mark;
+        result.benarSalahAnswers[row.index] = resolved.answer;
+        result.benarSalahFlags[row.index] = resolved.flag;
+        result.benarSalahMarks[row.index] = resolved.mark;
       } else if (row.section === 'menjodohkan') {
-        result.menjodohkanAnswers[row.index] = answer;
-        result.menjodohkanFlags[row.index] = flag;
-        result.menjodohkanMarks[row.index] = mark;
+        result.menjodohkanAnswers[row.index] = resolved.answer;
+        result.menjodohkanFlags[row.index] = resolved.flag;
+        result.menjodohkanMarks[row.index] = resolved.mark;
       }
-      result.details.push({ section: row.section, num: row.num, answer, flag, mark });
+      result.details.push({ section: row.section, num: row.num, answer: resolved.answer, flag: resolved.flag, mark: resolved.mark });
     });
 
     return result;
@@ -883,16 +1376,19 @@
       return {
         omrMode: 'calibrated',
         corners: manualCorners,
+        detectedRotation: 0,
         ...sampled
       };
     }
 
     const detected = detectFiducialCorners(imageData);
     if (detected) {
-      const sampled = sampleUnifiedGridOMR(imageData, configOrKey, detected);
+      const oriented = orientFiducialCorners(detected);
+      const sampled = sampleUnifiedGridOMR(imageData, configOrKey, oriented.corners);
       return {
         omrMode: 'auto',
-        corners: detected,
+        corners: oriented.corners,
+        detectedRotation: oriented.detectedRotation,
         ...sampled
       };
     }
@@ -900,6 +1396,11 @@
     return {
       omrMode: 'manual',
       corners: null,
+      detectedRotation: 0,
+      detectedAbsen: null,
+      idConfidence: 'none',
+      packet: 'A',
+      packetConfidence: 'none',
       pgAnswers: Array(c.pgCount).fill(''),
       pgFlags: Array(c.pgCount).fill('unclear'),
       pgMarks: Array(c.pgCount).fill('none'),
@@ -920,6 +1421,12 @@
     computeLjkLayout,
     getBubbleNormalizedPos,
     buildUnifiedOmrLayout,
+    encodeBinaryStrip,
+    decodeBinaryStrip,
+    computeHomography,
+    projectHomography,
+    orientFiducialCorners,
+    computeFrameSharpness,
     classifyOptionCell,
     computeOtsuThreshold,
     detectFiducialCorners,

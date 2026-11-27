@@ -280,12 +280,33 @@
             </div>
           </div>
         </div>
+
+        <!-- Missing Roster Students Summary (Dashboard) -->
+        <div id="dash-missing-box" class="missing-roster-box hidden">
+          <div class="missing-roster-head">
+            <h3 class="sub-title" style="color: var(--amber-900); margin: 0;">
+              <span data-icon="users" style="color: var(--amber-600);"></span>
+              Siswa Belum Mengumpulkan / Belum Dipindai (<span id="dash-missing-count" class="tabular">0</span>)
+            </h3>
+            <span id="dash-missing-roster-name" class="badge badge-amber">Roster Kelas</span>
+          </div>
+          <div id="dash-missing-list" class="chip-list"></div>
+        </div>
       </section>
 
       <!-- ========================================== -->
-      <!-- 2. TAB UJIAN & DRAF (LIST + DETAIL + EDIT) -->
+      <!-- 2. TAB UJIAN & DRAF + ROSTER KELAS         -->
       <!-- ========================================== -->
       <section id="tab-data-ujian" class="tab-section hidden">
+        <div class="subtab-bar" role="tablist" aria-label="Pengelolaan Ujian dan Roster">
+          <button type="button" id="subtab-exams" class="subtab-btn is-active" role="tab" aria-selected="true">
+            <span data-icon="school" data-icon-class="icon-sm"></span> Daftar Ujian &amp; Draf
+          </button>
+          <button type="button" id="subtab-rosters" class="subtab-btn" role="tab" aria-selected="false">
+            <span data-icon="users" data-icon-class="icon-sm"></span> Daftar Siswa (Roster Kelas)
+          </button>
+        </div>
+
         <!-- View A: Daftar Multi-Ujian & Draf -->
         <div id="exam-list-view" class="card">
           <div class="card-head">
@@ -298,6 +319,74 @@
             </button>
           </div>
           <div id="exam-drafts-grid" class="draft-list-grid"></div>
+        </div>
+
+        <!-- View R: Daftar Siswa / Roster Kelas -->
+        <div id="roster-manager-view" class="hidden" style="display: flex; flex-direction: column; gap: 16px;">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="section-title"><span data-icon="users"></span> Daftar Siswa (Roster Kelas)</h2>
+                <p class="section-subtitle">Simpan daftar siswa per kelas (bisa tempel langsung dari Excel/CSV) untuk identifikasi otomatis LJK, cetak batch personalisasi, dan pantau siswa yang belum mengumpulkan.</p>
+              </div>
+              <button type="button" id="btn-new-roster" class="btn btn-primary">
+                <span data-icon="plus"></span> Tambah Roster Kelas
+              </button>
+            </div>
+            <div id="roster-list-grid" class="draft-list-grid"></div>
+          </div>
+
+          <div id="roster-editor-card" class="card hidden">
+            <div class="card-head card-head-divider">
+              <div>
+                <h3 class="sub-title" id="roster-editor-heading"><span data-icon="users"></span> Edit Roster Kelas</h3>
+                <p class="section-subtitle">Nomor absen <code>1–255</code> digunakan sebagai kode otomatis LJK.</p>
+              </div>
+              <button type="button" id="btn-cancel-roster" class="btn btn-ghost btn-sm">Tutup Editor</button>
+            </div>
+
+            <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
+              <div class="field">
+                <label class="field-label" for="roster-class-name">Nama Kelas / Rombel *</label>
+                <input type="text" id="roster-class-name" class="field-input" placeholder="Contoh: XI MIPA 2" />
+              </div>
+            </div>
+
+            <div class="roster-paste-box">
+              <label class="field-label" for="roster-paste-input">Impor Cepat — Tempel dari Excel / Google Sheets / CSV</label>
+              <p class="section-subtitle" style="margin: 0; font-size: 0.78rem;">Format bebas: <code>No[Tab]Nama[Tab]NISN</code>, <code>No, Nama</code>, atau daftar <code>Nama</code> per baris.</p>
+              <textarea id="roster-paste-input" class="field-textarea" rows="4" placeholder="1&#9;Ahmad Fauzi&#9;001&#10;2&#9;Bella Permata Sari&#9;002&#10;3&#9;Candra Wijaya&#9;003"></textarea>
+              <div class="btn-row">
+                <button type="button" id="btn-parse-roster-paste" class="btn btn-navy btn-sm">
+                  <span data-icon="upload" data-icon-class="icon-sm"></span> Urai &amp; Masukkan ke Tabel
+                </button>
+                <button type="button" id="btn-add-roster-row" class="btn btn-secondary btn-sm">
+                  <span data-icon="plus" data-icon-class="icon-sm"></span> Tambah 1 Baris Manual
+                </button>
+                <span id="roster-student-count-label" class="badge badge-blue tabular">0 Siswa</span>
+              </div>
+            </div>
+
+            <div class="table-scroll">
+              <table class="data-table data-table-light tabular">
+                <thead>
+                  <tr>
+                    <th style="width: 90px;">No. Absen</th>
+                    <th>Nama Lengkap Siswa *</th>
+                    <th style="width: 150px;">NISN / No. Peserta</th>
+                    <th style="width: 72px;" class="text-center">Hapus</th>
+                  </tr>
+                </thead>
+                <tbody id="roster-students-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="btn-row" style="margin-top: 14px; justify-content: flex-end;">
+              <button type="button" id="btn-save-roster" class="btn btn-primary">
+                <span data-icon="save"></span> Simpan Roster Kelas
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- View B: Halaman Detail Ujian / Draf -->
@@ -420,6 +509,12 @@
               <label class="field-label" for="exam-date">Tanggal Pemeriksaan</label>
               <input type="date" id="exam-date" class="field-input" />
             </div>
+            <div class="field">
+              <label class="field-label" for="exam-roster-select">Tautkan Roster Kelas (Opsional)</label>
+              <select id="exam-roster-select" class="field-select">
+                <option value="">-- Tidak Ditautkan ke Roster --</option>
+              </select>
+            </div>
             <div id="exam-form-error" class="field-error hidden" style="grid-column: 1 / -1;" role="alert"></div>
             <div class="btn-row" style="grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--slate-100); justify-content: flex-end;">
               <button type="submit" class="btn btn-navy"><span data-icon="save"></span> Simpan Identitas</button>
@@ -494,6 +589,21 @@
                     <input type="number" id="cfg-essay-default-height" class="field-input tabular" min="2" max="15" value="4" />
                     <button type="button" id="btn-apply-essay-height" class="btn btn-secondary btn-sm">Set Semua</button>
                   </div>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cfg-ljk-id-mode">Identifikasi Siswa di LJK</label>
+                  <select id="cfg-ljk-id-mode" class="field-select">
+                    <option value="none">Tanpa ID Otomatis (Standar)</option>
+                    <option value="binary">Kode Biner Otomatis (LJK Personalisasi)</option>
+                    <option value="bubble2">Bubble No. Absen 2 Digit (Fotokopi)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cfg-packet-mode">Paket Soal</label>
+                  <select id="cfg-packet-mode" class="field-select">
+                    <option value="single">1 Paket (Standar)</option>
+                    <option value="ab">2 Paket (Paket A &amp; Paket B)</option>
+                  </select>
                 </div>
               </div>
 
@@ -572,6 +682,21 @@
 
             <!-- 6-Type Sub-Tabs & Editors -->
             <div class="card">
+              <!-- Multi-Packet A/B Switcher (visible when packetMode=ab) -->
+              <div id="packet-editor-bar" class="packet-editor-bar hidden">
+                <div>
+                  <strong style="color: var(--navy-900); font-size: 0.88rem;">Mode 2 Paket Soal (A &amp; B)</strong>
+                  <p class="section-subtitle" style="margin: 2px 0 0; font-size: 0.78rem;">Susunan jumlah soal &amp; bobot disinkronkan otomatis; atur kunci/rubrik berbeda untuk Paket A dan Paket B.</p>
+                </div>
+                <div class="packet-switch-group">
+                  <button type="button" id="btn-edit-packet-a" class="packet-pill-btn is-active" aria-pressed="true">Kunci Paket A</button>
+                  <button type="button" id="btn-edit-packet-b" class="packet-pill-btn" aria-pressed="false">Kunci Paket B</button>
+                  <button type="button" id="btn-copy-packet-a-to-b" class="btn btn-secondary btn-sm">
+                    <span data-icon="copy" data-icon-class="icon-sm"></span> Salin dari A ke B
+                  </button>
+                </div>
+              </div>
+
               <div class="qtype-tabs" role="tablist" aria-label="Tipe Soal">
                 <button type="button" class="qtype-tab is-active" data-qtype="pg" role="tab" aria-selected="true">
                   PG <span class="qtype-count-pill tabular" id="pill-count-pg">10</span>
@@ -766,9 +891,17 @@
             </div>
             <div class="camera-viewport">
               <video id="camera-video" autoplay playsinline muted></video>
+              <canvas id="camera-overlay" class="camera-overlay-canvas" aria-hidden="true"></canvas>
               <div class="camera-guide">
                 <span>Posisikan 4 kotak sudut LJK di dalam bingkai</span>
               </div>
+            </div>
+            <div class="camera-autocapture-bar">
+              <label class="camera-toggle-label" for="cfg-camera-autocapture">
+                <input type="checkbox" id="cfg-camera-autocapture" checked />
+                <span>Auto-Jepret saat 4 sudut LJK terkunci</span>
+              </label>
+              <span id="camera-lock-status" class="camera-lock-pill">Mencari 4 sudut LJK...</span>
             </div>
             <div style="margin-top: 14px; display: flex; justify-content: center;">
               <button type="button" id="btn-capture-photo" class="btn btn-primary" style="border-radius: var(--radius-full); padding: 12px 24px;">
@@ -832,6 +965,11 @@
               <div>
                 <h3 class="sub-title">Pratinjau Lembar Kertas</h3>
                 <span id="review-omr-mode" class="section-subtitle" style="display: block; margin-top: 2px;">Mode Manual</span>
+                <div class="review-meta-badges">
+                  <span id="rev-id-status-badge" class="badge badge-slate hidden">ID Otomatis</span>
+                  <span id="rev-packet-status-badge" class="badge badge-amber hidden">Paket Ragu</span>
+                  <span id="rev-rotation-badge" class="badge badge-blue hidden">Auto-Rotasi 0°</span>
+                </div>
               </div>
               <div class="btn-row">
                 <span id="review-confidence-badge" class="badge badge-amber">Wajib Verifikasi Guru</span>
@@ -881,6 +1019,13 @@
                 <div class="field">
                   <label class="field-label" for="rev-student-class">Kelas</label>
                   <input type="text" id="rev-student-class" class="field-input" />
+                </div>
+                <div class="field hidden" id="rev-packet-field">
+                  <label class="field-label" for="rev-student-packet">Paket Soal</label>
+                  <select id="rev-student-packet" class="field-select">
+                    <option value="A">Paket A</option>
+                    <option value="B">Paket B</option>
+                  </select>
                 </div>
               </div>
             </div>
@@ -980,6 +1125,16 @@
                 <option value="status">Status Ketuntasan</option>
               </select>
             </div>
+          </div>
+
+          <div id="grades-missing-box" class="missing-roster-box hidden" style="margin-bottom: 14px;">
+            <div class="missing-roster-head">
+              <strong style="color: var(--amber-900); font-size: 0.88rem;">
+                Belum Mengumpulkan / Belum Dipindai (<span id="grades-missing-count" class="tabular">0</span>)
+              </strong>
+              <span id="grades-missing-roster-name" class="badge badge-amber">Roster Kelas</span>
+            </div>
+            <div id="grades-missing-list" class="chip-list"></div>
           </div>
 
           <div id="grades-mobile-list" class="grades-mobile-list"></div>
@@ -1110,6 +1265,24 @@
               <h4 style="color: var(--emerald-900);">Ekspor Excel (CSV)</h4>
               <p style="color: var(--emerald-800);">Unduh CSV 6 tipe soal kompatibel Microsoft Excel</p>
             </button>
+          </div>
+
+          <div id="report-ljk-controls" class="report-ljk-controls hidden">
+            <div class="btn-row">
+              <label for="report-ljk-batch-mode" class="field-label" style="text-transform: none;">Mode Cetak LJK:</label>
+              <select id="report-ljk-batch-mode" class="field-select" style="width: auto; min-width: 210px;">
+                <option value="single">LJK Satuan (Umum / Contoh)</option>
+                <option value="roster">Batch 1 Kelas (Personalisasi Roster)</option>
+              </select>
+            </div>
+            <div class="btn-row">
+              <label for="report-ljk-packet-assign" class="field-label" style="text-transform: none;">Distribusi Paket:</label>
+              <select id="report-ljk-packet-assign" class="field-select" style="width: auto; min-width: 190px;">
+                <option value="A">Semua Paket A</option>
+                <option value="B">Semua Paket B</option>
+                <option value="alternate">Selang-Seling (A / B)</option>
+              </select>
+            </div>
           </div>
 
           <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--slate-100); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">

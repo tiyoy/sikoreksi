@@ -5,14 +5,24 @@
     if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
       return {
         scoring: require('./scoring.js'),
-        omr: require('./omr.js')
+        omr: require('./omr.js'),
+        store: require('./store.js')
       };
     }
     const ns = (global && global.SIKOREKSI) || {};
     return {
       scoring: ns.scoring,
-      omr: ns.omr
+      omr: ns.omr,
+      store: ns.store
     };
+  }
+
+  function resolveRoster(stateOrExam, exam, explicitRoster) {
+    if (explicitRoster && Array.isArray(explicitRoster.students)) return explicitRoster;
+    if (stateOrExam && Array.isArray(stateOrExam.rosters) && exam && exam.rosterId) {
+      return stateOrExam.rosters.find(r => r && r.id === exam.rosterId) || null;
+    }
+    return null;
   }
 
   function resolveExam(stateOrExam) {
@@ -53,17 +63,24 @@
     const verified = sheets.filter(s => s && s.verified);
     const rawKktp = exam.answerKey ? parseFloat(exam.answerKey.kktp) : NaN;
     const kktp = Number.isFinite(rawKktp) ? rawKktp : 75;
+    const isMultiPacket = Boolean(exam.answerKey && exam.answerKey.packetMode === 'ab');
 
-    const header = 'No,Nama Siswa,No Peserta,Kelas,Benar Obj,Salah Obj,Kosong Obj,Skor PG,Skor PGK,Skor B/S,Skor Jodoh,Skor Isian,Skor Essay,Total Skor,Nilai Akhir,Status';
+    const header = isMultiPacket
+      ? 'No,Nama Siswa,No Peserta,Kelas,Paket,Benar Obj,Salah Obj,Kosong Obj,Skor PG,Skor PGK,Skor B/S,Skor Jodoh,Skor Isian,Skor Essay,Total Skor,Nilai Akhir,Status'
+      : 'No,Nama Siswa,No Peserta,Kelas,Benar Obj,Salah Obj,Kosong Obj,Skor PG,Skor PGK,Skor B/S,Skor Jodoh,Skor Isian,Skor Essay,Total Skor,Nilai Akhir,Status';
     const rows = verified.map((s, i) => {
       const st = s.stats || {};
       const finalGrade = Number(st.finalGrade || 0);
       const status = finalGrade >= kktp ? 'Tuntas' : 'Belum Tuntas';
-      return [
+      const baseCols = [
         i + 1,
         escapeCsvCell(s.studentName || ''),
         escapeCsvCell(s.studentNumber || '-'),
-        escapeCsvCell(s.studentClass || '-'),
+        escapeCsvCell(s.studentClass || '-')
+      ];
+      if (isMultiPacket) baseCols.push(escapeCsvCell(s.packet === 'B' ? 'B' : 'A'));
+      return [
+        ...baseCols,
         st.correct || 0,
         st.wrong || 0,
         st.empty || 0,
@@ -82,18 +99,18 @@
     return '\uFEFF' + [header, ...rows].join('\n') + '\n';
   }
 
-  function buildLjkSvg(answerKey) {
+  function buildLjkSvg(answerKey, meta) {
     const { omr } = getDeps();
     const key = answerKey || {};
+    const m = meta || {};
     const layout = omr.buildUnifiedOmrLayout(key);
     const shape = key.ljkOptionShape === 'box' ? 'box' : 'circle';
 
     const svgW = 720;
+    const extraH = (layout.idBubbleRows && layout.idBubbleRows.length) ? 90 : (layout.binaryStrip || (layout.packetCells && layout.packetCells.length) ? 48 : 0);
     const rowCount = Math.max(4, layout.rowsPerCol || 0);
-    const svgH = Math.max(320, Math.min(820, 120 + rowCount * 30));
+    const svgH = Math.max(360, Math.min(860, 120 + extraH + rowCount * 30));
     const margin = 30;
-    const fidSize = 18;
-    const halfFid = fidSize / 2;
 
     const tl = { x: margin, y: margin };
     const tr = { x: svgW - margin, y: margin };
@@ -108,14 +125,87 @@
     parts.push(`<rect x="${tl.x}" y="${tl.y}" width="${gridW}" height="${gridH}" fill="none" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 4" />`);
 
     // 4 Solid Black Fiducial Markers centered at tl, tr, br, bl
+    // Asymmetric TL (24x24 vs 18x18) enables automatic 0/90/180/270 orientation detection
     [
-      { id: 'tl', pt: tl },
-      { id: 'tr', pt: tr },
-      { id: 'br', pt: br },
-      { id: 'bl', pt: bl }
+      { id: 'tl', pt: tl, size: 24 },
+      { id: 'tr', pt: tr, size: 18 },
+      { id: 'br', pt: br, size: 18 },
+      { id: 'bl', pt: bl, size: 18 }
     ].forEach(f => {
-      parts.push(`<rect data-fiducial="${f.id}" x="${(f.pt.x - halfFid).toFixed(1)}" y="${(f.pt.y - halfFid).toFixed(1)}" width="${fidSize}" height="${fidSize}" fill="#000000" />`);
+      const half = f.size / 2;
+      parts.push(`<rect data-fiducial="${f.id}" x="${(f.pt.x - half).toFixed(1)}" y="${(f.pt.y - half).toFixed(1)}" width="${f.size}" height="${f.size}" fill="#000000" />`);
     });
+
+    const renderOptionCell = (cx, cy, r, optText, dataAttrs) => {
+      const optEsc = escapeHtml(optText);
+      const strokeW = r < 4.5 ? '0.9' : '1.3';
+      const shapeTag = shape === 'box'
+        ? `<rect data-shape="box" x="${(cx - r).toFixed(1)}" y="${(cy - r).toFixed(1)}" width="${(r * 2).toFixed(1)}" height="${(r * 2).toFixed(1)}" rx="${Math.min(2, r * 0.25).toFixed(1)}" fill="#ffffff" stroke="#334155" stroke-width="${strokeW}" />`
+        : `<circle data-shape="circle" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="#ffffff" stroke="#334155" stroke-width="${strokeW}" />`;
+      const guideFont = r < 5 ? 5.2 : (r < 8 ? 6.8 : 8.2);
+      return `<g ${dataAttrs}>${shapeTag}<text x="${cx.toFixed(1)}" y="${(cy + guideFont * 0.35).toFixed(1)}" text-anchor="middle" font-size="${guideFont}" fill="#cbd5e1">${optEsc}</text></g>`;
+    };
+
+    // Optional Header Zone A: 12-Bit Binary ID Strip (Personalized LJK)
+    if (layout.binaryStrip && Array.isArray(layout.binaryStrip.cells)) {
+      const absenVal = Math.max(1, Math.min(255, parseInt(m.absen, 10) || 1));
+      const pktVal = m.packet === 'B' ? 'B' : 'A';
+      const bits = omr.encodeBinaryStrip(absenVal, pktVal);
+      const labelX = tl.x + layout.binaryStrip.xLeft * gridW;
+      const stripY = tl.y + layout.binaryStrip.v * gridH;
+      parts.push(`<text x="${labelX.toFixed(1)}" y="${(stripY + 3).toFixed(1)}" text-anchor="start" font-size="8.5" font-weight="800" fill="#0a192f">ID #${escapeHtml(String(absenVal).padStart(2, '0'))}-${escapeHtml(pktVal)}</text>`);
+      layout.binaryStrip.cells.forEach((cell, idx) => {
+        const cx = tl.x + cell.u * gridW;
+        const cy = tl.y + cell.v * gridH;
+        const hw = Math.max(4, cell.rU * gridW);
+        const hh = Math.max(4, cell.rV * gridH);
+        const bit = bits[idx] ? 1 : 0;
+        const fill = bit ? '#000000' : '#ffffff';
+        const stroke = bit ? '#000000' : '#94a3b8';
+        parts.push(`<rect data-id-bit="${idx}" data-bit-val="${bit}" x="${(cx - hw).toFixed(1)}" y="${(cy - hh).toFixed(1)}" width="${(hw * 2).toFixed(1)}" height="${(hh * 2).toFixed(1)}" fill="${fill}" stroke="${stroke}" stroke-width="1" />`);
+      });
+      const divY = tl.y + (layout.padYTop - 0.02) * gridH;
+      parts.push(`<line x1="${(tl.x + 18).toFixed(1)}" y1="${divY.toFixed(1)}" x2="${(tr.x - 18).toFixed(1)}" y2="${divY.toFixed(1)}" stroke="#e2e8f0" stroke-width="1" />`);
+    }
+
+    // Optional Header Zone B: 2-Digit Absen Bubble Grid (Photocopy General LJK)
+    if (layout.idBubbleRows && layout.idBubbleRows.length) {
+      layout.idBubbleRows.forEach(row => {
+        const lx = tl.x + row.xLeft * gridW;
+        const cy = tl.y + row.v * gridH;
+        parts.push(`<text x="${lx.toFixed(1)}" y="${(cy + 3).toFixed(1)}" text-anchor="start" font-size="8" font-weight="800" fill="#0a192f">${escapeHtml(row.label)}</text>`);
+        row.cells.forEach(cell => {
+          const cx = tl.x + cell.u * gridW;
+          const r = Math.max(4.5, Math.min(9.5, Math.min(cell.rU * gridW, cell.rV * gridH)));
+          parts.push(renderOptionCell(cx, cy, r, cell.opt, `data-absen-row="${escapeHtml(row.role)}" data-absen-digit="${escapeHtml(cell.opt)}"`));
+        });
+      });
+    }
+
+    // Optional Header Zone C: Packet A/B Bubbles
+    if (layout.packetCells && layout.packetCells.length) {
+      const firstP = layout.packetCells[0];
+      const py = tl.y + firstP.v * gridH;
+      const isSideBySide = layout.idBubbleRows && layout.idBubbleRows.length > 0;
+      if (isSideBySide) {
+        const midX = tl.x + ((firstP.u + layout.packetCells[layout.packetCells.length - 1].u) / 2) * gridW;
+        parts.push(`<text x="${midX.toFixed(1)}" y="${(py - 16).toFixed(1)}" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0a192f">PAKET SOAL</text>`);
+      } else {
+        const lx = tl.x + 0.055 * gridW;
+        parts.push(`<text x="${lx.toFixed(1)}" y="${(py + 3).toFixed(1)}" text-anchor="start" font-size="9" font-weight="800" fill="#0a192f">PAKET SOAL</text>`);
+      }
+      layout.packetCells.forEach(cell => {
+        const cx = tl.x + cell.u * gridW;
+        const cy = tl.y + cell.v * gridH;
+        const r = Math.max(5.5, Math.min(10.5, Math.min(cell.rU * gridW, cell.rV * gridH)));
+        parts.push(renderOptionCell(cx, cy, r, cell.opt, `data-packet-bubble="${escapeHtml(cell.opt)}"`));
+      });
+    }
+
+    if ((layout.idBubbleRows && layout.idBubbleRows.length) || (layout.packetCells && layout.packetCells.length)) {
+      const divY = tl.y + (layout.padYTop - 0.02) * gridH;
+      parts.push(`<line x1="${(tl.x + 18).toFixed(1)}" y1="${divY.toFixed(1)}" x2="${(tr.x - 18).toFixed(1)}" y2="${divY.toFixed(1)}" stroke="#e2e8f0" stroke-width="1" />`);
+    }
 
     if (layout.rows.length === 0) {
       parts.push(`<text x="${svgW / 2}" y="${svgH / 2}" text-anchor="middle" font-size="13" fill="#64748b">Tidak ada soal OMR objektif (hanya Isian Singkat / Essay).</text>`);
@@ -218,8 +308,8 @@
     `;
   }
 
-  function buildReportHtml(type, stateOrExam, selectedStudentId) {
-    const { scoring } = getDeps();
+  function buildReportHtml(type, stateOrExam, selectedOrOpts) {
+    const { scoring, store } = getDeps();
     const exam = resolveExam(stateOrExam);
     const info = exam.examInfo || {};
     const answerKey = exam.answerKey || { pgKeys: [], essayKeys: [], kktp: 75, optionsCount: 5 };
@@ -227,6 +317,10 @@
     const kktp = Number.isFinite(rawKktp) ? rawKktp : 75;
     const sheets = Array.isArray(exam.sheets) ? exam.sheets : [];
     const verified = sheets.filter(s => s && s.verified);
+    const opts = (selectedOrOpts && typeof selectedOrOpts === 'object') ? selectedOrOpts : {};
+    const selectedStudentId = typeof selectedOrOpts === 'string' ? selectedOrOpts : (opts.selectedStudentId || 'ALL');
+    const roster = resolveRoster(stateOrExam, exam, opts.roster);
+    const isMultiPacket = answerKey.packetMode === 'ab';
 
     if (type === 'template-ljk') {
       const isianKeys = Array.isArray(answerKey.isianSingkatKeys) ? answerKey.isianSingkatKeys : [];
@@ -269,29 +363,79 @@
       const hasOmr = (answerKey.pgKeys && answerKey.pgKeys.length) ||
         (answerKey.pgKompleksKeys && answerKey.pgKompleksKeys.length) ||
         (answerKey.benarSalahKeys && answerKey.benarSalahKeys.length) ||
-        (answerKey.menjodohkanKeys && answerKey.menjodohkanKeys.length);
+        (answerKey.menjodohkanKeys && answerKey.menjodohkanKeys.length) ||
+        answerKey.ljkIdMode === 'binary' ||
+        answerKey.ljkIdMode === 'bubble2' ||
+        isMultiPacket;
 
-      return `
-        <div class="report-doc report-ljk">
-          ${buildHeaderHtml(info, kktp, `LEMBAR JAWABAN SISWA — SIKOREKSI (${escapeHtml((info.type || 'ULANGAN').toUpperCase())})`)}
-          <div class="ljk-identity-grid">
-            <div>Nama Siswa : ____________________________________</div>
-            <div>No. Peserta / Absen : _________________</div>
-            <div>Kelas : _____________________</div>
-            <div>Tanggal : ___________________</div>
+      const renderSingleLjkPage = (meta, pageBreak) => {
+        const m = meta || {};
+        const prefilled = Boolean(m.studentName);
+        const pktLabel = isMultiPacket ? (m.packet === 'B' ? 'Paket B' : 'Paket A') : '';
+        const nameField = prefilled
+          ? `Nama Siswa : <strong>${escapeHtml(m.studentName)}</strong>`
+          : 'Nama Siswa : ____________________________________';
+        const numField = prefilled
+          ? `No. Absen / Peserta : <strong>#${escapeHtml(String(m.absen).padStart(2, '0'))}${m.nisn ? ' (' + escapeHtml(m.nisn) + ')' : ''}</strong>`
+          : 'No. Peserta / Absen : _________________';
+        const clsField = prefilled
+          ? `Kelas : <strong>${escapeHtml(m.studentClass || info.className || '-')}</strong>`
+          : 'Kelas : _____________________';
+        const dateOrPkt = pktLabel
+          ? `Paket Soal : <strong>${escapeHtml(pktLabel)}</strong>`
+          : 'Tanggal : ___________________';
+        const idHint = answerKey.ljkIdMode === 'binary'
+          ? ' Jangan mencoret kotak kode biner di bagian atas maupun 4 kotak sudut hitam.'
+          : (answerKey.ljkIdMode === 'bubble2'
+            ? ' Wajib isi kotak ABSEN PULUHAN & SATUAN (mis. Absen 07 = Puluhan 0, Satuan 7).'
+            : ' Jangan mencoret atau menutupi 4 kotak hitam di sudut lembar.');
+
+        return `
+          <div class="report-doc report-ljk${pageBreak ? ' print-page-break' : ''}">
+            ${buildHeaderHtml(info, kktp, `LEMBAR JAWABAN SISWA — SIKOREKSI (${escapeHtml((info.type || 'ULANGAN').toUpperCase())}${pktLabel ? ' • ' + pktLabel.toUpperCase() : ''})`)}
+            <div class="ljk-identity-grid">
+              <div>${nameField}</div>
+              <div>${numField}</div>
+              <div>${clsField}</div>
+              <div>${dateOrPkt}</div>
+            </div>
+            <p class="ljk-instruction"><strong>Petunjuk Pengisian:</strong> ${shapeText}${idHint}</p>
+            ${hasOmr ? `<div class="ljk-svg-wrap">${buildLjkSvg(answerKey, m)}</div>` : ''}
+            ${isianSection}
+            ${essaySection}
           </div>
-          <p class="ljk-instruction"><strong>Petunjuk Pengisian:</strong> ${shapeText} Jangan mencoret atau menutupi 4 kotak hitam di sudut lembar.</p>
-          ${hasOmr ? `<div class="ljk-svg-wrap">${buildLjkSvg(answerKey)}</div>` : ''}
-          ${isianSection}
-          ${essaySection}
-        </div>
-      `;
+        `;
+      };
+
+      const batchMode = opts.batchMode === 'roster' ? 'roster' : 'single';
+      const packetAssign = ['A', 'B', 'alternate'].includes(opts.packetAssign) ? opts.packetAssign : 'A';
+
+      if (batchMode === 'roster' && roster && Array.isArray(roster.students) && roster.students.length > 0) {
+        return roster.students.map((stu, idx) => {
+          const pkt = !isMultiPacket
+            ? 'A'
+            : (packetAssign === 'alternate' ? (stu.absen % 2 === 0 ? 'B' : 'A') : packetAssign);
+          return renderSingleLjkPage({
+            absen: stu.absen,
+            packet: pkt,
+            studentName: stu.name,
+            studentClass: roster.className || info.className || '',
+            nisn: stu.nisn || ''
+          }, idx < roster.students.length - 1);
+        }).join('');
+      }
+
+      return renderSingleLjkPage({
+        absen: opts.absen || 1,
+        packet: packetAssign === 'B' ? 'B' : 'A'
+      }, false);
     }
 
     const headerHTML = buildHeaderHtml(info, kktp);
     const footerHTML = buildFooterHtml(info);
 
     if (type === 'daftar-nilai') {
+      const colSpan = isMultiPacket ? 10 : 9;
       const bodyRows = verified.length
         ? verified.map((s, i) => {
             const st = s.stats || { correct: 0, wrong: 0, empty: 0, objectiveScore: 0, isianSingkatScore: 0, essayScore: 0, finalGrade: 0 };
@@ -302,6 +446,7 @@
                 <td class="text-center">${i + 1}</td>
                 <td><strong>${escapeHtml(s.studentName)}</strong></td>
                 <td class="text-center">${escapeHtml(s.studentClass || '-')}</td>
+                ${isMultiPacket ? `<td class="text-center"><strong>${escapeHtml(s.packet === 'B' ? 'B' : 'A')}</strong></td>` : ''}
                 <td class="text-center">${st.correct || 0}</td>
                 <td class="text-center">${st.wrong || 0}</td>
                 <td class="text-center">${st.empty || 0}</td>
@@ -311,7 +456,14 @@
               </tr>
             `;
           }).join('')
-        : `<tr><td colspan="9" class="text-center text-muted">Belum ada data nilai terverifikasi.</td></tr>`;
+        : `<tr><td colspan="${colSpan}" class="text-center text-muted">Belum ada data nilai terverifikasi.</td></tr>`;
+
+      const missingStudents = (roster && store && typeof store.computeMissingRosterStudents === 'function')
+        ? store.computeMissingRosterStudents(roster, sheets)
+        : [];
+      const missingNote = missingStudents.length > 0
+        ? `<div class="report-rec-box" style="margin-top: 12px;"><strong>Catatan Roster (${escapeHtml(roster.className)}) — Belum Mengumpulkan / Belum Dipindai (${missingStudents.length}):</strong><p>${missingStudents.map(m => `#${escapeHtml(String(m.absen).padStart(2, '0'))} ${escapeHtml(m.name)}`).join(', ')}</p></div>`
+        : '';
 
       return `
         <div class="report-doc">
@@ -323,6 +475,7 @@
                 <th>No</th>
                 <th class="text-left">Nama Siswa</th>
                 <th>Kelas</th>
+                ${isMultiPacket ? '<th>Paket</th>' : ''}
                 <th>Benar Obj</th>
                 <th>Salah Obj</th>
                 <th>Kosong</th>
@@ -333,6 +486,7 @@
             </thead>
             <tbody>${bodyRows}</tbody>
           </table>
+          ${missingNote}
           ${footerHTML}
         </div>
       `;
@@ -399,16 +553,20 @@
       return `<div class="report-doc"><p class="text-center text-muted">Belum ada lembar siswa terverifikasi untuk dicetak.</p></div>`;
     }
 
-    const pgKeys = Array.isArray(answerKey.pgKeys) ? answerKey.pgKeys : [];
-    const pgkKeys = Array.isArray(answerKey.pgKompleksKeys) ? answerKey.pgKompleksKeys : [];
-    const bsKeys = Array.isArray(answerKey.benarSalahKeys) ? answerKey.benarSalahKeys : [];
-    const jodohKeys = Array.isArray(answerKey.menjodohkanKeys) ? answerKey.menjodohkanKeys : [];
-    const isianKeys = Array.isArray(answerKey.isianSingkatKeys) ? answerKey.isianSingkatKeys : [];
-    const essayKeys = Array.isArray(answerKey.essayKeys) ? answerKey.essayKeys : [];
-
     return targetStudents.map((s, idx) => {
+      const effKey = (scoring && typeof scoring.resolveEffectiveAnswerKey === 'function')
+        ? scoring.resolveEffectiveAnswerKey(answerKey, s.packet)
+        : answerKey;
+      const pgKeys = Array.isArray(effKey.pgKeys) ? effKey.pgKeys : [];
+      const pgkKeys = Array.isArray(effKey.pgKompleksKeys) ? effKey.pgKompleksKeys : [];
+      const bsKeys = Array.isArray(effKey.benarSalahKeys) ? effKey.benarSalahKeys : [];
+      const jodohKeys = Array.isArray(effKey.menjodohkanKeys) ? effKey.menjodohkanKeys : [];
+      const isianKeys = Array.isArray(effKey.isianSingkatKeys) ? effKey.isianSingkatKeys : [];
+      const essayKeys = Array.isArray(effKey.essayKeys) ? effKey.essayKeys : [];
+
       const st = s.stats || { finalGrade: 0 };
       const pass = Number(st.finalGrade || 0) >= kktp;
+      const packetText = isMultiPacket ? ` • <strong>Paket ${escapeHtml(s.packet === 'B' ? 'B' : 'A')}</strong>` : '';
 
       const pgGridHtml = pgKeys.length
         ? `
@@ -538,7 +696,7 @@
           ${headerHTML}
           <div class="report-student-banner">
             <div>
-              <p>Nama Siswa: <strong>${escapeHtml(s.studentName)}</strong></p>
+              <p>Nama Siswa: <strong>${escapeHtml(s.studentName)}</strong>${packetText}</p>
               <p>Kelas / No. Peserta: <strong>${escapeHtml(s.studentClass || '-')} / ${escapeHtml(s.studentNumber || '-')}</strong></p>
             </div>
             <div class="report-student-grade">

@@ -8,11 +8,22 @@
   let draftAnswerKey = cloneAnswerKey(store.getActiveExam(appState).answerKey);
   let activeTab = 'dashboard';
   let activeQTypeTab = 'pg';
+  let activeKeyPacket = 'A'; // 'A' | 'B'
+  let examManagerTab = 'exams'; // 'exams' | 'rosters'
   let examSubView = 'list'; // 'list' | 'detail' | 'editor'
   let detailExamId = null;
+  let editingRosterId = null;
+  let draftRosterStudents = [];
   let activeReviewSheetId = null;
   let cameraStream = null;
   let cameraFacingMode = 'environment';
+  let cameraAutoTimer = null;
+  let cameraSessionToken = 0;
+  let isCapturingCamera = false;
+  let cameraWorkCanvas = null;
+  let cameraLastCorners = null;
+  let cameraStableFrames = 0;
+  let cameraLastCaptureTs = 0;
   let previewZoom = 1;
   let isProcessingOmr = false;
   let activePdfBlobUrl = null;
@@ -36,23 +47,19 @@
     return store.getActiveExam(appState);
   }
 
-  function cloneAnswerKey(key) {
-    const k = key || store.createDefaultAnswerKey();
+  function getRosterById(rosterId) {
+    if (!rosterId || !Array.isArray(appState.rosters)) return null;
+    return appState.rosters.find(r => r && r.id === rosterId) || null;
+  }
+
+  function getExamRoster(exam) {
+    const ex = exam || currentExam();
+    return ex && ex.rosterId ? getRosterById(ex.rosterId) : null;
+  }
+
+  function cloneKeyArrays(src, fallbackDefHeight) {
+    const k = src || {};
     return {
-      kktp: k.kktp,
-      markStyle: k.markStyle || 'auto',
-      ljkOptionShape: k.ljkOptionShape === 'box' ? 'box' : 'circle',
-      pgKompleksScoring: k.pgKompleksScoring === 'exact' ? 'exact' : 'partial',
-      optionsCount: k.optionsCount || 5,
-      pgKompleksOptionsCount: k.pgKompleksOptionsCount || 5,
-      menjodohkanOptionsCount: k.menjodohkanOptionsCount || 5,
-      defaultEssayBoxHeight: k.defaultEssayBoxHeight || 4,
-      pgCount: (k.pgKeys || []).length,
-      pgKompleksCount: (k.pgKompleksKeys || []).length,
-      benarSalahCount: (k.benarSalahKeys || []).length,
-      menjodohkanCount: (k.menjodohkanKeys || []).length,
-      isianSingkatCount: (k.isianSingkatKeys || []).length,
-      essayCount: (k.essayKeys || []).length,
       pgKeys: (k.pgKeys || []).map(x => ({ num: x.num, key: x.key, weight: x.weight })),
       pgKompleksKeys: (k.pgKompleksKeys || []).map(x => ({ num: x.num, keys: [...(x.keys || [])], weight: x.weight })),
       benarSalahKeys: (k.benarSalahKeys || []).map(x => ({ num: x.num, key: x.key, weight: x.weight })),
@@ -61,9 +68,44 @@
         num: x.num, key: x.key, weight: x.weight, rubric: x.rubric || '', caseSensitive: Boolean(x.caseSensitive)
       })),
       essayKeys: (k.essayKeys || []).map(x => ({
-        num: x.num, rubric: x.rubric || '', maxScore: x.maxScore, boxHeight: x.boxHeight || k.defaultEssayBoxHeight || 4
+        num: x.num, rubric: x.rubric || '', maxScore: x.maxScore, boxHeight: x.boxHeight !== undefined ? x.boxHeight : (fallbackDefHeight || 4)
       }))
     };
+  }
+
+  function cloneAnswerKey(key) {
+    const k = key || store.createDefaultAnswerKey();
+    const defH = k.defaultEssayBoxHeight || 4;
+    const baseArrays = cloneKeyArrays(k, defH);
+    const packetMode = k.packetMode === 'ab' ? 'ab' : 'single';
+    return {
+      kktp: k.kktp,
+      markStyle: k.markStyle || 'auto',
+      ljkOptionShape: k.ljkOptionShape === 'box' ? 'box' : 'circle',
+      ljkIdMode: ['none', 'binary', 'bubble2'].includes(k.ljkIdMode) ? k.ljkIdMode : 'none',
+      packetMode,
+      packetB: packetMode === 'ab' && k.packetB ? cloneKeyArrays(k.packetB, defH) : null,
+      pgKompleksScoring: k.pgKompleksScoring === 'exact' ? 'exact' : 'partial',
+      optionsCount: k.optionsCount || 5,
+      pgKompleksOptionsCount: k.pgKompleksOptionsCount || 5,
+      menjodohkanOptionsCount: k.menjodohkanOptionsCount || 5,
+      defaultEssayBoxHeight: defH,
+      pgCount: baseArrays.pgKeys.length,
+      pgKompleksCount: baseArrays.pgKompleksKeys.length,
+      benarSalahCount: baseArrays.benarSalahKeys.length,
+      menjodohkanCount: baseArrays.menjodohkanKeys.length,
+      isianSingkatCount: baseArrays.isianSingkatKeys.length,
+      essayCount: baseArrays.essayKeys.length,
+      ...baseArrays
+    };
+  }
+
+  function getActiveEditingKeySet() {
+    if (draftAnswerKey.packetMode === 'ab' && activeKeyPacket === 'B') {
+      if (!draftAnswerKey.packetB) scoring.syncPacketBStructure(draftAnswerKey);
+      return draftAnswerKey.packetB;
+    }
+    return draftAnswerKey;
   }
 
   function getKktp(exam) {
@@ -326,20 +368,139 @@
     renderScanQueue();
   }
 
+  function setExamManagerTab(tabName) {
+    examManagerTab = tabName === 'rosters' ? 'rosters' : 'exams';
+    $('subtab-exams').classList.toggle('is-active', examManagerTab === 'exams');
+    $('subtab-exams').setAttribute('aria-selected', String(examManagerTab === 'exams'));
+    $('subtab-rosters').classList.toggle('is-active', examManagerTab === 'rosters');
+    $('subtab-rosters').setAttribute('aria-selected', String(examManagerTab === 'rosters'));
+    renderExamManagerView();
+  }
+
   function setExamSubView(viewName, examId) {
+    examManagerTab = 'exams';
+    $('subtab-exams').classList.add('is-active');
+    $('subtab-exams').setAttribute('aria-selected', 'true');
+    $('subtab-rosters').classList.remove('is-active');
+    $('subtab-rosters').setAttribute('aria-selected', 'false');
     examSubView = viewName;
     if (examId) detailExamId = examId;
     renderExamManagerView();
   }
 
   function renderExamManagerView() {
-    $('exam-list-view').classList.toggle('hidden', examSubView !== 'list');
-    $('exam-detail-view').classList.toggle('hidden', examSubView !== 'detail');
-    $('exam-editor-view').classList.toggle('hidden', examSubView !== 'editor');
+    const isRosters = examManagerTab === 'rosters';
+    $('roster-manager-view').classList.toggle('hidden', !isRosters);
+    $('exam-list-view').classList.toggle('hidden', isRosters || examSubView !== 'list');
+    $('exam-detail-view').classList.toggle('hidden', isRosters || examSubView !== 'detail');
+    $('exam-editor-view').classList.toggle('hidden', isRosters || examSubView !== 'editor');
 
+    if (isRosters) {
+      renderRostersList();
+      return;
+    }
     if (examSubView === 'list') renderExamsList();
     else if (examSubView === 'detail') renderExamDetailPage();
     else if (examSubView === 'editor') populateExamForm();
+  }
+
+  function renderRostersList() {
+    const grid = $('roster-list-grid');
+    const rosters = Array.isArray(appState.rosters) ? appState.rosters : [];
+    if (rosters.length === 0) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;"><p class="section-subtitle">Belum ada Roster Kelas. Klik <strong>Tambah Roster Kelas</strong> lalu tempel daftar nama langsung dari Excel/CSV.</p></div>';
+      return;
+    }
+
+    grid.innerHTML = rosters.map(r => {
+      const linkedCount = (appState.exams || []).filter(ex => ex && ex.rosterId === r.id).length;
+      const previewNames = (r.students || []).slice(0, 3).map(s => `#${String(s.absen).padStart(2, '0')} ${s.name}`).join(', ');
+      return `
+        <article class="draft-card">
+          <div class="draft-card-head">
+            <div class="btn-row">
+              <span class="badge badge-blue tabular">${(r.students || []).length} Siswa</span>
+              ${linkedCount > 0 ? `<span class="badge badge-emerald">Tertaut ${linkedCount} ujian</span>` : ''}
+            </div>
+          </div>
+          <div>
+            <h3 class="sub-title" style="font-size: 0.98rem;">${reports.escapeHtml(r.className)}</h3>
+            <p class="section-subtitle" style="margin-top: 2px;">${reports.escapeHtml(previewNames || 'Belum ada siswa')}${(r.students || []).length > 3 ? '...' : ''}</p>
+          </div>
+          <div class="btn-row" style="margin-top: auto; padding-top: 8px; border-top: 1px solid var(--slate-200);">
+            <button type="button" class="btn btn-navy btn-sm" data-action="roster-edit" data-id="${reports.escapeHtml(r.id)}">
+              ${icons.icon('pen', 'icon-sm')} Edit Siswa
+            </button>
+            <button type="button" class="btn btn-danger-soft btn-sm" data-action="roster-delete" data-id="${reports.escapeHtml(r.id)}" aria-label="Hapus roster ${reports.escapeHtml(r.className)}">
+              ${icons.icon('trash', 'icon-sm')}
+            </button>
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  function openRosterEditor(rosterId) {
+    const existing = rosterId ? getRosterById(rosterId) : null;
+    editingRosterId = existing ? existing.id : null;
+    draftRosterStudents = existing
+      ? existing.students.map(s => ({ id: s.id, absen: s.absen, name: s.name, nisn: s.nisn || '' }))
+      : [];
+    $('roster-editor-heading').innerHTML = `${icons.icon('users')} ${existing ? 'Edit Roster: ' + reports.escapeHtml(existing.className) : 'Tambah Roster Kelas Baru'}`;
+    $('roster-class-name').value = existing ? existing.className : '';
+    $('roster-paste-input').value = '';
+    $('roster-editor-card').classList.remove('hidden');
+    renderRosterStudentsTable();
+    $('roster-class-name').focus();
+  }
+
+  function renderRosterStudentsTable() {
+    const tbody = $('roster-students-tbody');
+    $('roster-student-count-label').textContent = `${draftRosterStudents.length} Siswa`;
+    if (draftRosterStudents.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted" style="padding: 18px;">Belum ada siswa. Tempel daftar dari Excel di atas atau klik Tambah 1 Baris Manual.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = draftRosterStudents.map((s, idx) => `
+      <tr>
+        <td><input type="number" min="1" max="255" class="roster-row-input tabular" value="${s.absen}" data-action="roster-row-absen" data-idx="${idx}" aria-label="Absen baris ${idx + 1}" /></td>
+        <td><input type="text" class="roster-row-input" value="${reports.escapeHtml(s.name)}" data-action="roster-row-name" data-idx="${idx}" placeholder="Nama lengkap siswa" aria-label="Nama baris ${idx + 1}" /></td>
+        <td><input type="text" class="roster-row-input tabular" value="${reports.escapeHtml(s.nisn || '')}" data-action="roster-row-nisn" data-idx="${idx}" placeholder="Opsional" aria-label="NISN baris ${idx + 1}" /></td>
+        <td class="text-center">
+          <button type="button" class="btn btn-danger-soft btn-sm" data-action="roster-row-del" data-idx="${idx}" aria-label="Hapus siswa baris ${idx + 1}">${icons.icon('trash', 'icon-sm')}</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  function saveDraftRoster() {
+    const className = $('roster-class-name').value.trim();
+    if (!className) {
+      showToast('Nama kelas / rombel wajib diisi.', 'error');
+      $('roster-class-name').focus();
+      return;
+    }
+    const validRows = draftRosterStudents.filter(s => String(s.name || '').trim().length > 0);
+    if (validRows.length === 0) {
+      showToast('Tambahkan minimal 1 siswa ke dalam roster.', 'error');
+      return;
+    }
+    if (!Array.isArray(appState.rosters)) appState.rosters = [];
+    const existingIdx = editingRosterId ? appState.rosters.findIndex(r => r.id === editingRosterId) : -1;
+    const saved = store.createRoster(className, validRows, existingIdx >= 0 ? {
+      id: appState.rosters[existingIdx].id,
+      createdAt: appState.rosters[existingIdx].createdAt
+    } : {});
+
+    if (existingIdx >= 0) appState.rosters[existingIdx] = saved;
+    else appState.rosters.unshift(saved);
+
+    $('roster-editor-card').classList.add('hidden');
+    editingRosterId = null;
+    persistState();
+    renderRostersList();
+    updateDashboard();
+    showToast(`Roster ${saved.className} (${saved.students.length} siswa) berhasil disimpan!`);
   }
 
   function renderExamsList() {
@@ -437,6 +598,12 @@
     $('detail-lock-notice').classList.toggle('hidden', editable);
 
     const shapeLabel = key.ljkOptionShape === 'box' ? 'Kotak ([ ]) Silang/Centang' : 'Bulatan (○)';
+    const idModeLabels = {
+      none: 'Standar (Tanpa ID OMR)',
+      binary: 'Kode Biner 12-Bit (LJK Personalisasi)',
+      bubble2: 'Bubble No. Absen 2-Digit (Fotokopi)'
+    };
+    const linkedRoster = getExamRoster(exam);
     const markLabels = {
       auto: 'Otomatis (Bulatan + Silang × + Centang ✓)',
       fill: 'Bulatan Terhitamkan',
@@ -451,9 +618,9 @@
       <div class="detail-meta-item"><span>Kelas / Fase</span><strong>${reports.escapeHtml(info.className || '-')}</strong></div>
       <div class="detail-meta-item"><span>Semester / Tahun</span><strong>${reports.escapeHtml(info.semester)} / ${reports.escapeHtml(info.year)}</strong></div>
       <div class="detail-meta-item"><span>Tanggal / Target</span><strong>${reports.escapeHtml(info.date || '-')} (${info.studentsCount || 0} siswa)</strong></div>
-      <div class="detail-meta-item"><span>Bentuk LJK</span><strong>${shapeLabel}</strong></div>
-      <div class="detail-meta-item"><span>Deteksi OMR</span><strong>${markLabels[key.markStyle] || markLabels.auto}</strong></div>
-      <div class="detail-meta-item"><span>KKTP / Skor PGK</span><strong>KKTP ${getKktp(exam)} • ${key.pgKompleksScoring === 'exact' ? 'Tepat Semua' : 'Proporsional AKM'}</strong></div>
+      <div class="detail-meta-item"><span>Bentuk &amp; ID LJK</span><strong>${shapeLabel} • ${idModeLabels[key.ljkIdMode] || idModeLabels.none}</strong></div>
+      <div class="detail-meta-item"><span>Deteksi OMR &amp; Paket</span><strong>${markLabels[key.markStyle] || markLabels.auto} • ${key.packetMode === 'ab' ? '2 Paket (A & B)' : '1 Paket'}</strong></div>
+      <div class="detail-meta-item"><span>KKTP &amp; Roster</span><strong>KKTP ${getKktp(exam)} • ${linkedRoster ? reports.escapeHtml(linkedRoster.className) + ' (' + linkedRoster.students.length + ' siswa)' : 'Belum ditautkan'}</strong></div>
     `;
 
     const sumField = (arr, f) => (arr || []).reduce((a, x) => a + (parseFloat(x && x[f]) || 0), 0);
@@ -495,6 +662,14 @@
     $('exam-type').value = info.type || 'Penilaian Harian (PH)';
     $('exam-students-count').value = info.studentsCount || 32;
     $('exam-date').value = info.date || new Date().toISOString().split('T')[0];
+
+    const rosterSel = $('exam-roster-select');
+    if (rosterSel) {
+      const rosters = Array.isArray(appState.rosters) ? appState.rosters : [];
+      rosterSel.innerHTML = '<option value="">-- Tidak Ditautkan ke Roster --</option>' +
+        rosters.map(r => `<option value="${reports.escapeHtml(r.id)}">${reports.escapeHtml(r.className)} (${(r.students || []).length} siswa)</option>`).join('');
+      rosterSel.value = exam.rosterId || '';
+    }
     $('exam-form-error').classList.add('hidden');
   }
 
@@ -529,6 +704,11 @@
 
     errEl.classList.add('hidden');
     exam.examInfo = nextInfo;
+    const rosterSel = $('exam-roster-select');
+    if (rosterSel) {
+      const rid = rosterSel.value || null;
+      exam.rosterId = rid && getRosterById(rid) ? rid : null;
+    }
     exam.updatedAt = new Date().toISOString();
     persistState();
     updateDashboard();
@@ -549,6 +729,7 @@
     const exam = currentExam();
     if (!exam) return;
     draftAnswerKey = cloneAnswerKey(exam.answerKey);
+    activeKeyPacket = 'A';
 
     const editable = store.isExamEditable(exam);
     $('key-locked-banner').classList.toggle('hidden', editable);
@@ -556,6 +737,8 @@
 
     $('cfg-kktp').value = getKktp(exam);
     $('cfg-ljk-shape').value = draftAnswerKey.ljkOptionShape || 'circle';
+    $('cfg-ljk-id-mode').value = draftAnswerKey.ljkIdMode || 'none';
+    $('cfg-packet-mode').value = draftAnswerKey.packetMode || 'single';
     $('cfg-mark-style').value = draftAnswerKey.markStyle || 'auto';
     $('cfg-pgk-scoring').value = draftAnswerKey.pgKompleksScoring || 'partial';
     $('cfg-essay-default-height').value = draftAnswerKey.defaultEssayBoxHeight || 4;
@@ -570,17 +753,40 @@
     $('cfg-isian-count').value = draftAnswerKey.isianSingkatKeys.length;
     $('cfg-essay-count').value = draftAnswerKey.essayKeys.length;
 
+    updatePacketEditorBarUI();
     renderAllKeyEditorsUI();
     calculateMaxScoreDisplay();
     setKeyEditorLockState(!editable);
     updateLiveLjkPreview(true);
   }
 
+  function updatePacketEditorBarUI() {
+    const isMulti = draftAnswerKey.packetMode === 'ab';
+    if (!isMulti) activeKeyPacket = 'A';
+    const bar = $('packet-editor-bar');
+    if (bar) bar.classList.toggle('hidden', !isMulti);
+    const btnA = $('btn-edit-packet-a');
+    const btnB = $('btn-edit-packet-b');
+    if (btnA) {
+      btnA.classList.toggle('is-active', activeKeyPacket === 'A');
+      btnA.setAttribute('aria-pressed', String(activeKeyPacket === 'A'));
+    }
+    if (btnB) {
+      btnB.classList.toggle('is-active', activeKeyPacket === 'B');
+      btnB.setAttribute('aria-pressed', String(activeKeyPacket === 'B'));
+    }
+  }
+
   function setKeyEditorLockState(locked) {
     const container = $('key-editor-fieldset');
     if (!container) return;
     container.querySelectorAll('input, select, textarea, button').forEach(el => {
-      if (el.id === 'btn-view-active-detail' || el.classList.contains('qtype-tab')) return;
+      if (
+        el.id === 'btn-view-active-detail' ||
+        el.id === 'btn-edit-packet-a' ||
+        el.id === 'btn-edit-packet-b' ||
+        el.classList.contains('qtype-tab')
+      ) return;
       el.disabled = locked;
     });
   }
@@ -623,7 +829,7 @@
         examInfo: exam.examInfo,
         answerKey: draftAnswerKey,
         sheets: []
-      });
+      }, { batchMode: 'single', packetAssign: activeKeyPacket, absen: 1 });
     };
     if (liveLjkTimer) clearTimeout(liveLjkTimer);
     if (immediate) run();
@@ -634,10 +840,21 @@
     const rawKktp = parseFloat($('cfg-kktp').value);
     draftAnswerKey.kktp = Number.isFinite(rawKktp) ? rawKktp : NaN;
     draftAnswerKey.ljkOptionShape = $('cfg-ljk-shape').value === 'box' ? 'box' : 'circle';
+    const rawIdMode = $('cfg-ljk-id-mode').value;
+    draftAnswerKey.ljkIdMode = ['none', 'binary', 'bubble2'].includes(rawIdMode) ? rawIdMode : 'none';
+    const nextPktMode = $('cfg-packet-mode').value === 'ab' ? 'ab' : 'single';
+    draftAnswerKey.packetMode = nextPktMode;
+    if (nextPktMode === 'ab') {
+      scoring.syncPacketBStructure(draftAnswerKey);
+    } else {
+      draftAnswerKey.packetB = null;
+      activeKeyPacket = 'A';
+    }
     draftAnswerKey.markStyle = $('cfg-mark-style').value || 'auto';
     draftAnswerKey.pgKompleksScoring = $('cfg-pgk-scoring').value === 'exact' ? 'exact' : 'partial';
     const rawDefH = parseInt($('cfg-essay-default-height').value, 10);
     draftAnswerKey.defaultEssayBoxHeight = Number.isFinite(rawDefH) ? rawDefH : NaN;
+    updatePacketEditorBarUI();
   }
 
   function parseCountInputSafe(inputId, maxVal, fallbackLen) {
@@ -730,24 +947,29 @@
     });
     draftAnswerKey.essayCount = essayCount;
 
+    if (draftAnswerKey.packetMode === 'ab') {
+      scoring.syncPacketBStructure(draftAnswerKey);
+    }
+
     renderAllKeyEditorsUI();
     calculateMaxScoreDisplay();
     updateLiveLjkPreview(true);
   }
 
   function renderAllKeyEditorsUI() {
-    $('pill-count-pg').textContent = draftAnswerKey.pgKeys.length;
-    $('pill-count-pgk').textContent = draftAnswerKey.pgKompleksKeys.length;
-    $('pill-count-bs').textContent = draftAnswerKey.benarSalahKeys.length;
-    $('pill-count-jodoh').textContent = draftAnswerKey.menjodohkanKeys.length;
-    $('pill-count-isian').textContent = draftAnswerKey.isianSingkatKeys.length;
-    $('pill-count-essay').textContent = draftAnswerKey.essayKeys.length;
+    const keySet = getActiveEditingKeySet();
+    $('pill-count-pg').textContent = keySet.pgKeys.length;
+    $('pill-count-pgk').textContent = keySet.pgKompleksKeys.length;
+    $('pill-count-bs').textContent = keySet.benarSalahKeys.length;
+    $('pill-count-jodoh').textContent = keySet.menjodohkanKeys.length;
+    $('pill-count-isian').textContent = keySet.isianSingkatKeys.length;
+    $('pill-count-essay').textContent = keySet.essayKeys.length;
 
     // 1. PG
     const pgLetters = scoring.getOptionLetters(draftAnswerKey.optionsCount, 3, 5, 5);
-    $('pg-key-grid').innerHTML = draftAnswerKey.pgKeys.length === 0
+    $('pg-key-grid').innerHTML = keySet.pgKeys.length === 0
       ? '<p class="section-subtitle">Tidak ada soal pilihan ganda.</p>'
-      : draftAnswerKey.pgKeys.map((item, idx) => `
+      : keySet.pgKeys.map((item, idx) => `
           <div class="pg-key-row" id="pg-row-${idx}">
             <span class="pg-key-num tabular">#${item.num}</span>
             <div class="opt-btn-group" role="group" aria-label="Kunci PG ${item.num}">
@@ -764,9 +986,9 @@
 
     // 2. PG Kompleks
     const pgkLetters = scoring.getOptionLetters(draftAnswerKey.pgKompleksOptionsCount, 3, 6, 5);
-    $('pgk-key-grid').innerHTML = draftAnswerKey.pgKompleksKeys.length === 0
+    $('pgk-key-grid').innerHTML = keySet.pgKompleksKeys.length === 0
       ? '<p class="section-subtitle">Tidak ada soal PG Kompleks. Atur jumlahnya di atas lalu klik Terapkan.</p>'
-      : draftAnswerKey.pgKompleksKeys.map((item, idx) => `
+      : keySet.pgKompleksKeys.map((item, idx) => `
           <div class="pg-key-row" id="pgk-row-${idx}">
             <span class="pg-key-num tabular">PGK #${item.num}</span>
             <div class="opt-btn-group" role="group" aria-label="Multi kunci PGK ${item.num}">
@@ -783,9 +1005,9 @@
         `).join('');
 
     // 3. Benar / Salah
-    $('bs-key-grid').innerHTML = draftAnswerKey.benarSalahKeys.length === 0
+    $('bs-key-grid').innerHTML = keySet.benarSalahKeys.length === 0
       ? '<p class="section-subtitle">Tidak ada soal Benar/Salah. Atur jumlahnya di atas lalu klik Terapkan.</p>'
-      : draftAnswerKey.benarSalahKeys.map((item, idx) => `
+      : keySet.benarSalahKeys.map((item, idx) => `
           <div class="pg-key-row" id="bs-row-${idx}">
             <span class="pg-key-num tabular">B/S #${item.num}</span>
             <div class="opt-btn-group" role="group" aria-label="Kunci Benar Salah ${item.num}">
@@ -801,9 +1023,9 @@
 
     // 4. Menjodohkan
     const jodohLetters = scoring.getOptionLetters(draftAnswerKey.menjodohkanOptionsCount, 2, 8, 5);
-    $('jodoh-key-grid').innerHTML = draftAnswerKey.menjodohkanKeys.length === 0
+    $('jodoh-key-grid').innerHTML = keySet.menjodohkanKeys.length === 0
       ? '<p class="section-subtitle">Tidak ada soal Menjodohkan. Atur jumlahnya di atas lalu klik Terapkan.</p>'
-      : draftAnswerKey.menjodohkanKeys.map((item, idx) => `
+      : keySet.menjodohkanKeys.map((item, idx) => `
           <div class="pg-key-row" id="jodoh-row-${idx}">
             <span class="pg-key-num tabular">Jdh #${item.num}</span>
             <div class="opt-btn-group" role="group" aria-label="Kunci Menjodohkan ${item.num}">
@@ -819,9 +1041,9 @@
         `).join('');
 
     // 5. Isian Singkat
-    $('isian-key-list').innerHTML = draftAnswerKey.isianSingkatKeys.length === 0
+    $('isian-key-list').innerHTML = keySet.isianSingkatKeys.length === 0
       ? '<p class="section-subtitle">Tidak ada soal Isian Singkat. Atur jumlahnya di atas lalu klik Terapkan.</p>'
-      : draftAnswerKey.isianSingkatKeys.map((item, idx) => `
+      : keySet.isianSingkatKeys.map((item, idx) => `
           <div class="essay-key-card">
             <div class="field">
               <span class="sub-title" style="font-size: 0.9rem;">Isian Singkat #${item.num}</span>
@@ -846,9 +1068,9 @@
         `).join('');
 
     // 6. Essay (with boxHeight per item!)
-    $('essay-key-list').innerHTML = draftAnswerKey.essayKeys.length === 0
+    $('essay-key-list').innerHTML = keySet.essayKeys.length === 0
       ? '<p class="section-subtitle">Tidak ada soal essay.</p>'
-      : draftAnswerKey.essayKeys.map((item, idx) => `
+      : keySet.essayKeys.map((item, idx) => `
           <div class="essay-key-card">
             <div style="display: flex; flex-direction: column; gap: 8px;">
               <span class="sub-title" style="font-size: 0.9rem;">Soal Essay #${item.num}</span>
@@ -874,7 +1096,7 @@
     const list = $('key-validation-list');
     list.innerHTML = errors.map(er => `
       <li>
-        <button type="button" class="validation-link" data-err-section="${reports.escapeHtml(er.section)}" data-err-field="${reports.escapeHtml(er.fieldId)}">
+        <button type="button" class="validation-link" data-err-section="${reports.escapeHtml(er.section)}" data-err-field="${reports.escapeHtml(er.fieldId)}" data-err-packet="${reports.escapeHtml(er.packet || 'A')}">
           ${reports.escapeHtml(er.message)}
         </button>
       </li>
@@ -993,24 +1215,51 @@
     });
   }
 
-  function rotateImageDataUrl90(dataUrl) {
+  function rotateImageDataUrlByDegrees(dataUrl, deg) {
+    const norm = ((parseInt(deg, 10) || 0) % 360 + 360) % 360;
+    if (norm === 0) return Promise.resolve(dataUrl);
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
         const w = img.naturalWidth || img.width;
         const h = img.naturalHeight || img.height;
+        const swap = norm === 90 || norm === 270;
         const canvas = document.createElement('canvas');
-        canvas.width = h;
-        canvas.height = w;
+        canvas.width = swap ? h : w;
+        canvas.height = swap ? w : h;
         const ctx = canvas.getContext('2d');
-        ctx.translate(h / 2, w / 2);
-        ctx.rotate(Math.PI / 2);
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate((norm * Math.PI) / 180);
         ctx.drawImage(img, -w / 2, -h / 2);
         resolve(canvas.toDataURL('image/jpeg', 0.85));
       };
       img.onerror = reject;
       img.src = dataUrl;
     });
+  }
+
+  function rotateImageDataUrl90(dataUrl) {
+    return rotateImageDataUrlByDegrees(dataUrl, 90);
+  }
+
+  function rotateCornersCW(corners, imgW, imgH, deg, scaleFactor) {
+    if (!corners) return null;
+    const norm = ((parseInt(deg, 10) || 0) % 360 + 360) % 360;
+    const k = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+    const mapPt = (pt) => {
+      let rx = pt.x;
+      let ry = pt.y;
+      if (norm === 90) { rx = imgH - pt.y; ry = pt.x; }
+      else if (norm === 180) { rx = imgW - pt.x; ry = imgH - pt.y; }
+      else if (norm === 270) { rx = pt.y; ry = imgW - pt.x; }
+      return { x: Number((rx * k).toFixed(2)), y: Number((ry * k).toFixed(2)) };
+    };
+    return {
+      tl: mapPt(corners.tl),
+      tr: mapPt(corners.tr),
+      br: mapPt(corners.br),
+      bl: mapPt(corners.bl)
+    };
   }
 
   function addSheetToQueue(fileName, imageData, pdfDataUrl, options) {
@@ -1029,6 +1278,12 @@
       verified: false,
       omrMode: 'manual',
       omrCorners: null,
+      detectedRotation: 0,
+      detectedAbsen: null,
+      idConfidence: 'none',
+      packet: 'A',
+      packetConfidence: 'none',
+      rosterStudentId: null,
       studentName: studentName || 'Lembar',
       studentNumber: '',
       studentClass: exam.examInfo.className || '',
@@ -1113,8 +1368,144 @@
     event.target.value = '';
   }
 
+  function playCaptureBeep() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 880;
+      gain.gain.value = 0.12;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.09);
+      setTimeout(() => { try { ctx.close(); } catch (_e) { /* ignore */ } }, 180);
+    } catch (_err) { /* ignore autoplay restriction */ }
+  }
+
+  function setCameraLockStatus(text, stateCls) {
+    const pill = $('camera-lock-status');
+    if (!pill) return;
+    pill.textContent = text;
+    pill.className = 'camera-lock-pill' + (stateCls ? ' ' + stateCls : '');
+  }
+
+  function clearCameraOverlay() {
+    const ov = $('camera-overlay');
+    if (!ov) return;
+    const ctx = ov.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, ov.width, ov.height);
+  }
+
+  function stopCameraAutoLoop() {
+    if (cameraAutoTimer) {
+      clearTimeout(cameraAutoTimer);
+      cameraAutoTimer = null;
+    }
+    cameraLastCorners = null;
+    cameraStableFrames = 0;
+    clearCameraOverlay();
+    setCameraLockStatus('Mencari 4 sudut LJK...', '');
+  }
+
+  function startCameraAutoLoop(sessionToken) {
+    stopCameraAutoLoop();
+    if (!cameraWorkCanvas) cameraWorkCanvas = document.createElement('canvas');
+
+    const tick = () => {
+      if (!cameraStream || sessionToken !== cameraSessionToken) {
+        stopCameraAutoLoop();
+        return;
+      }
+      const video = $('camera-video');
+      const overlay = $('camera-overlay');
+      if (video && overlay && video.videoWidth && video.videoHeight && !isCapturingCamera) {
+        const maxW = 640;
+        const scale = Math.min(1, maxW / video.videoWidth);
+        const w = Math.max(64, Math.round(video.videoWidth * scale));
+        const h = Math.max(64, Math.round(video.videoHeight * scale));
+        cameraWorkCanvas.width = w;
+        cameraWorkCanvas.height = h;
+        const wCtx = cameraWorkCanvas.getContext('2d');
+        wCtx.drawImage(video, 0, 0, w, h);
+        const imgData = wCtx.getImageData(0, 0, w, h);
+
+        overlay.width = w;
+        overlay.height = h;
+        const oCtx = overlay.getContext('2d');
+        oCtx.clearRect(0, 0, w, h);
+
+        const corners = omr.detectFiducialCorners(imgData);
+        if (!corners) {
+          cameraLastCorners = null;
+          cameraStableFrames = 0;
+          setCameraLockStatus('Mencari 4 sudut LJK...', '');
+        } else {
+          const sharpness = omr.computeFrameSharpness(imgData);
+          let stable = false;
+          if (cameraLastCorners) {
+            const maxShift = Math.max(
+              Math.hypot(corners.tl.x - cameraLastCorners.tl.x, corners.tl.y - cameraLastCorners.tl.y),
+              Math.hypot(corners.tr.x - cameraLastCorners.tr.x, corners.tr.y - cameraLastCorners.tr.y),
+              Math.hypot(corners.br.x - cameraLastCorners.br.x, corners.br.y - cameraLastCorners.br.y),
+              Math.hypot(corners.bl.x - cameraLastCorners.bl.x, corners.bl.y - cameraLastCorners.bl.y)
+            );
+            stable = maxShift < 18;
+          }
+          cameraLastCorners = corners;
+
+          if (sharpness < 18) {
+            cameraStableFrames = 0;
+            setCameraLockStatus('Foto buram — dekatkan & fokuskan', 'is-tracking');
+          } else if (stable) {
+            cameraStableFrames++;
+            setCameraLockStatus(
+              cameraStableFrames >= 3 ? 'Terkunci! Menjepret...' : `Tahan stabil (${cameraStableFrames}/3)...`,
+              cameraStableFrames >= 3 ? 'is-locked' : 'is-tracking'
+            );
+          } else {
+            cameraStableFrames = 1;
+            setCameraLockStatus('4 sudut terdeteksi — tahan stabil...', 'is-tracking');
+          }
+
+          oCtx.strokeStyle = cameraStableFrames >= 3 ? '#10b981' : '#f59e0b';
+          oCtx.lineWidth = 3;
+          oCtx.beginPath();
+          oCtx.moveTo(corners.tl.x, corners.tl.y);
+          oCtx.lineTo(corners.tr.x, corners.tr.y);
+          oCtx.lineTo(corners.br.x, corners.br.y);
+          oCtx.lineTo(corners.bl.x, corners.bl.y);
+          oCtx.closePath();
+          oCtx.stroke();
+          [corners.tl, corners.tr, corners.br, corners.bl].forEach(pt => {
+            oCtx.beginPath();
+            oCtx.arc(pt.x, pt.y, 7, 0, Math.PI * 2);
+            oCtx.fillStyle = cameraStableFrames >= 3 ? '#10b981' : '#f59e0b';
+            oCtx.fill();
+          });
+
+          const autoChk = $('cfg-camera-autocapture');
+          const now = Date.now();
+          if (autoChk && autoChk.checked && cameraStableFrames >= 3 && now - cameraLastCaptureTs >= 2500) {
+            cameraLastCaptureTs = now;
+            cameraStableFrames = 0;
+            playCaptureBeep();
+            captureCameraPhoto();
+          }
+        }
+      }
+      cameraAutoTimer = setTimeout(tick, 250);
+    };
+
+    cameraAutoTimer = setTimeout(tick, 250);
+  }
+
   async function startCameraWithFacing(facingMode) {
     stopCamera(false);
+    const myToken = ++cameraSessionToken;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showToast('Kamera live browser tidak tersedia di konteks ini. Membuka kamera perangkat...', 'warning');
       $('native-camera-input').click();
@@ -1122,13 +1513,21 @@
     }
 
     try {
-      cameraStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } }
       });
+      // Guard against tab switch or stopCamera() occurring while permission dialog was open
+      if (myToken !== cameraSessionToken || activeTab !== 'scan-jawaban') {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      cameraStream = stream;
       const video = $('camera-video');
       video.srcObject = cameraStream;
       $('camera-panel').classList.remove('hidden');
+      startCameraAutoLoop(myToken);
     } catch (_err) {
+      if (myToken !== cameraSessionToken) return;
       showToast('Izin kamera ditolak/tidak tersedia. Gunakan unggah foto atau kamera perangkat.', 'warning');
       $('native-camera-input').click();
     }
@@ -1149,6 +1548,8 @@
   }
 
   function stopCamera(hidePanel) {
+    cameraSessionToken++;
+    stopCameraAutoLoop();
     if (cameraStream) {
       cameraStream.getTracks().forEach(t => t.stop());
       cameraStream = null;
@@ -1162,20 +1563,26 @@
   }
 
   async function captureCameraPhoto() {
+    if (isCapturingCamera) return;
     const video = $('camera-video');
     if (!video || !video.videoWidth) {
       showToast('Kamera belum siap. Tunggu sebentar.', 'warning');
       return;
     }
-    const canvas = $('camera-canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext('2d').drawImage(video, 0, 0);
-    const rawUrl = canvas.toDataURL('image/jpeg', 0.88);
-    const compressed = await compressImageDataUrl(rawUrl, 1600, 0.82);
-    const ts = new Date().toLocaleTimeString('id-ID').replace(/[:.]/g, '-');
-    addSheetToQueue(`Kamera_${ts}.jpg`, compressed, null);
-    showToast('Foto lembar jawaban berhasil dijepret!');
+    isCapturingCamera = true;
+    try {
+      const canvas = $('camera-canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      const rawUrl = canvas.toDataURL('image/jpeg', 0.88);
+      const compressed = await compressImageDataUrl(rawUrl, 1600, 0.82);
+      const ts = new Date().toLocaleTimeString('id-ID').replace(/[:.]/g, '-');
+      addSheetToQueue(`Kamera_${ts}.jpg`, compressed, null);
+      showToast('Foto lembar jawaban berhasil dijepret!');
+    } finally {
+      isCapturingCamera = false;
+    }
   }
 
   function renderScanQueue() {
@@ -1284,8 +1691,10 @@
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
-        let w = img.naturalWidth || img.width;
-        let h = img.naturalHeight || img.height;
+        const naturalW = img.naturalWidth || img.width;
+        const naturalH = img.naturalHeight || img.height;
+        let w = naturalW;
+        let h = naturalH;
         if (w > limit) {
           const s = limit / w;
           w = Math.round(w * s);
@@ -1296,26 +1705,38 @@
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(ctx.getImageData(0, 0, w, h));
+        const imgData = ctx.getImageData(0, 0, w, h);
+        imgData._naturalWidth = naturalW;
+        imgData._naturalHeight = naturalH;
+        resolve(imgData);
       };
       img.onerror = reject;
       img.src = dataUrl;
     });
   }
 
-  async function analyzeSingleSheetLocally(sheet, manualCorners) {
-    const exam = currentExam();
+  async function analyzeSingleSheetLocally(sheet, manualCorners, targetExam) {
+    const exam = targetExam || currentExam();
     if (!exam) return;
     const key = exam.answerKey;
     scoring.normalizeSheetArrays(sheet, key);
 
-    const hasOmr = key.pgKeys.length + key.pgKompleksKeys.length + key.benarSalahKeys.length + key.menjodohkanKeys.length > 0;
+    const hasOmr = key.pgKeys.length + key.pgKompleksKeys.length + key.benarSalahKeys.length + key.menjodohkanKeys.length > 0 ||
+      key.ljkIdMode === 'binary' || key.ljkIdMode === 'bubble2' || key.packetMode === 'ab';
     if (sheet.imageData && hasOmr) {
       try {
         const imgData = await loadImageDataForOmr(sheet.imageData, 1000);
         const omrRes = omr.analyzeOmrImageData(imgData, key, manualCorners || null);
         sheet.omrMode = omrRes.omrMode;
         sheet.omrCorners = omrRes.corners;
+        sheet.detectedRotation = omrRes.detectedRotation || 0;
+        sheet.detectedAbsen = omrRes.detectedAbsen || null;
+        sheet.idConfidence = omrRes.idConfidence || 'none';
+        sheet.packetConfidence = omrRes.packetConfidence || 'none';
+        // During manual recalibration, keep teacher's selected packet unless OMR confidently detects a packet
+        if (omrRes.packetConfidence === 'ok' || !manualCorners) {
+          sheet.packet = omrRes.packet === 'B' ? 'B' : 'A';
+        }
         sheet.pgAnswers = omrRes.pgAnswers;
         sheet.pgFlags = omrRes.pgFlags;
         sheet.pgMarks = omrRes.pgMarks;
@@ -1328,6 +1749,41 @@
         sheet.menjodohkanAnswers = omrRes.menjodohkanAnswers;
         sheet.menjodohkanFlags = omrRes.menjodohkanFlags;
         sheet.menjodohkanMarks = omrRes.menjodohkanMarks;
+
+        // Auto-match detected absen against linked Class Roster; clear stale rosterStudentId on failed re-scan
+        if (sheet.idConfidence === 'ok' && sheet.detectedAbsen) {
+          const roster = getExamRoster(exam);
+          const matched = roster ? store.matchStudentByAbsen(roster, sheet.detectedAbsen) : null;
+          if (matched) {
+            sheet.studentName = matched.name;
+            sheet.studentNumber = matched.nisn || String(matched.absen).padStart(2, '0');
+            sheet.studentClass = roster.className || exam.examInfo.className || '';
+            sheet.rosterStudentId = matched.id;
+          } else {
+            sheet.rosterStudentId = null;
+            sheet.studentNumber = String(sheet.detectedAbsen).padStart(2, '0');
+          }
+        } else if (key.ljkIdMode !== 'none') {
+          sheet.rosterStudentId = null;
+        }
+
+        // Auto-straighten rotated scans and rescale omrCorners into post-rotation OMR coordinate space
+        if (!manualCorners && sheet.detectedRotation && sheet.detectedRotation !== 0) {
+          try {
+            const natW = imgData._naturalWidth || imgData.width;
+            const natH = imgData._naturalHeight || imgData.height;
+            const swap = sheet.detectedRotation === 90 || sheet.detectedRotation === 270;
+            const preScale = Math.min(1, 1000 / natW);
+            const postNatW = swap ? natH : natW;
+            const postScale = Math.min(1, 1000 / postNatW);
+            const cornerRescale = preScale > 0 ? postScale / preScale : 1;
+
+            sheet.imageData = await rotateImageDataUrlByDegrees(sheet.imageData, sheet.detectedRotation);
+            if (sheet.omrCorners) {
+              sheet.omrCorners = rotateCornersCW(sheet.omrCorners, imgData.width, imgData.height, sheet.detectedRotation, cornerRescale);
+            }
+          } catch (_rotErr) { /* keep original image if rotation fails */ }
+        }
       } catch (_err) {
         sheet.omrMode = 'manual';
       }
@@ -1376,7 +1832,7 @@
         progressLabel.textContent = `Membaca OMR multi-tanda (${i + 1}/${unprocessed.length}): ${sheet.fileName}...`;
 
         await new Promise(r => setTimeout(r, 30));
-        await analyzeSingleSheetLocally(sheet, null);
+        await analyzeSingleSheetLocally(sheet, null, exam);
         if (sheet.omrMode === 'auto') autoCount++;
       }
 
@@ -1559,9 +2015,9 @@
       return;
     }
 
-    const key = exam.answerKey;
-    scoring.normalizeSheetArrays(sheet, key);
-    scoring.recalculateSheetScore(sheet, key);
+    const key = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
+    scoring.normalizeSheetArrays(sheet, exam.answerKey);
+    scoring.recalculateSheetScore(sheet, exam.answerKey);
 
     workspace.classList.remove('hidden');
     emptyState.classList.add('hidden');
@@ -1612,9 +2068,54 @@
     badge.className = sheet.verified ? 'badge badge-emerald' : 'badge badge-amber';
     badge.textContent = sheet.verified ? 'Sudah Diverifikasi Guru' : 'Wajib Verifikasi Guru';
 
+    // v3 ID & Rotation badges
+    const idBadge = $('rev-id-status-badge');
+    if (idBadge) {
+      if (sheet.idConfidence === 'ok' && sheet.detectedAbsen) {
+        idBadge.className = 'badge badge-emerald';
+        idBadge.textContent = `ID Absen #${String(sheet.detectedAbsen).padStart(2, '0')} (${sheet.rosterStudentId ? 'Cocok Roster' : 'Terbaca'})`;
+      } else if (sheet.idConfidence === 'unclear') {
+        idBadge.className = 'badge badge-amber';
+        idBadge.textContent = 'ID LJK Ragu — Cek Nama';
+      } else {
+        idBadge.className = 'badge badge-slate hidden';
+      }
+    }
+    const pktBadge = $('rev-packet-status-badge');
+    if (pktBadge) {
+      if (exam.answerKey.packetMode === 'ab') {
+        if (sheet.packetConfidence === 'ok') {
+          pktBadge.className = 'badge badge-emerald';
+          pktBadge.textContent = `Paket ${sheet.packet === 'B' ? 'B' : 'A'} (Otomatis)`;
+        } else {
+          pktBadge.className = 'badge badge-amber';
+          pktBadge.textContent = `Paket ${sheet.packet === 'B' ? 'B' : 'A'} — Wajib Cek Paket`;
+        }
+      } else {
+        pktBadge.className = 'badge badge-amber hidden';
+      }
+    }
+    const rotBadge = $('rev-rotation-badge');
+    if (rotBadge) {
+      if (sheet.detectedRotation && sheet.detectedRotation !== 0) {
+        rotBadge.className = 'badge badge-blue';
+        rotBadge.textContent = `Auto-Rotasi ${sheet.detectedRotation}°`;
+      } else {
+        rotBadge.className = 'badge badge-blue hidden';
+      }
+    }
+
     $('rev-student-name').value = sheet.studentName || '';
     $('rev-student-id').value = sheet.studentNumber || '';
     $('rev-student-class').value = sheet.studentClass || '';
+
+    const pktField = $('rev-packet-field');
+    const pktSel = $('rev-student-packet');
+    if (pktField && pktSel) {
+      const isMultiPkt = exam.answerKey.packetMode === 'ab';
+      pktField.classList.toggle('hidden', !isMultiPkt);
+      pktSel.value = sheet.packet === 'B' ? 'B' : 'A';
+    }
 
     // 1. PG
     const pgSec = $('rev-pg-section');
@@ -1862,17 +2363,47 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Preview all unified OMR cells across PG, PGK, Benar/Salah, and Menjodohkan
+    // Preview all unified OMR cells using 3x3 Projective Homography
     const layout = omr.buildUnifiedOmrLayout(exam.answerKey);
+    const H = omr.computeHomography(corners);
+    const dotR = Math.max(3, 2.5 * cssScale);
+
+    if (layout.binaryStrip && Array.isArray(layout.binaryStrip.cells)) {
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.85)';
+      layout.binaryStrip.cells.forEach(c => {
+        const pt = omr.projectHomography(H, c.u, c.v);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    if (layout.idBubbleRows && layout.idBubbleRows.length) {
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.85)';
+      layout.idBubbleRows.forEach(row => {
+        row.cells.forEach(c => {
+          const pt = omr.projectHomography(H, c.u, c.v);
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      });
+    }
+    if (layout.packetCells && layout.packetCells.length) {
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.9)';
+      layout.packetCells.forEach(c => {
+        const pt = omr.projectHomography(H, c.u, c.v);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, dotR * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
     ctx.fillStyle = 'rgba(16, 185, 129, 0.78)';
     layout.rows.forEach(row => {
       row.cells.forEach(c => {
-        const u = c.u;
-        const v = c.v;
-        const px = (1 - u) * (1 - v) * corners.tl.x + u * (1 - v) * corners.tr.x + u * v * corners.br.x + (1 - u) * v * corners.bl.x;
-        const py = (1 - u) * (1 - v) * corners.tl.y + u * (1 - v) * corners.tr.y + u * v * corners.br.y + (1 - u) * v * corners.bl.y;
+        const pt = omr.projectHomography(H, c.u, c.v);
         ctx.beginPath();
-        ctx.arc(px, py, Math.max(3, 2.5 * cssScale), 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
         ctx.fill();
       });
     });
@@ -1997,10 +2528,36 @@
     $('kpi-min').textContent = stats.totalVerified ? stats.min.toFixed(1) : '0';
 
     chart.renderDistributionChart($('scoreDistributionChart'), stats.buckets);
+    renderMissingRosterBox('dash-missing-box', 'dash-missing-count', 'dash-missing-roster-name', 'dash-missing-list', exam);
+  }
+
+  function renderMissingRosterBox(boxId, countId, nameId, listId, exam) {
+    const box = $(boxId);
+    if (!box) return;
+    const roster = getExamRoster(exam);
+    if (!roster || !Array.isArray(roster.students) || roster.students.length === 0) {
+      box.classList.add('hidden');
+      return;
+    }
+    const missing = store.computeMissingRosterStudents(roster, exam ? exam.sheets : []);
+    if (missing.length === 0) {
+      box.classList.add('hidden');
+      return;
+    }
+    box.classList.remove('hidden');
+    const cEl = $(countId);
+    if (cEl) cEl.textContent = missing.length;
+    const nEl = $(nameId);
+    if (nEl) nEl.textContent = `Roster: ${roster.className}`;
+    const lEl = $(listId);
+    if (lEl) {
+      lEl.innerHTML = missing.map(s => `<span class="chip chip-amber">#${reports.escapeHtml(String(s.absen).padStart(2, '0'))} ${reports.escapeHtml(s.name)}</span>`).join('');
+    }
   }
 
   function renderGradesTable() {
     const exam = currentExam();
+    renderMissingRosterBox('grades-missing-box', 'grades-missing-count', 'grades-missing-roster-name', 'grades-missing-list', exam);
     const tbody = $('grades-table-body');
     const mobileList = $('grades-mobile-list');
     const query = ($('search-student-input').value || '').toLowerCase().trim();
@@ -2143,13 +2700,51 @@
       select.value = prevVal;
     }
 
+    const ljkCtrl = $('report-ljk-controls');
+    if (ljkCtrl) {
+      const isLjk = appState.currentReportType === 'template-ljk';
+      ljkCtrl.classList.toggle('hidden', !isLjk);
+      if (isLjk && exam) {
+        const roster = getExamRoster(exam);
+        const batchSel = $('report-ljk-batch-mode');
+        if (batchSel) {
+          const rosterOpt = batchSel.querySelector('option[value="roster"]');
+          if (rosterOpt) {
+            rosterOpt.textContent = roster
+              ? `Batch 1 Kelas (${roster.className} — ${roster.students.length} siswa)`
+              : 'Batch 1 Kelas (Tautkan Roster di Identitas Ujian)';
+            rosterOpt.disabled = !roster || roster.students.length === 0;
+          }
+          if ((!roster || roster.students.length === 0) && batchSel.value === 'roster') {
+            batchSel.value = 'single';
+          }
+        }
+        const pktSel = $('report-ljk-packet-assign');
+        if (pktSel) {
+          const isMulti = exam.answerKey && exam.answerKey.packetMode === 'ab';
+          pktSel.disabled = !isMulti;
+          if (!isMulti) pktSel.value = 'A';
+        }
+      }
+    }
+
     updatePrintPreview();
   }
 
   function updatePrintPreview() {
     const exam = currentExam();
     const selectedId = $('report-student-select').value || 'ALL';
-    $('print-area').innerHTML = reports.buildReportHtml(appState.currentReportType, exam, selectedId);
+    if (appState.currentReportType === 'template-ljk') {
+      const batchSel = $('report-ljk-batch-mode');
+      const pktSel = $('report-ljk-packet-assign');
+      $('print-area').innerHTML = reports.buildReportHtml('template-ljk', appState, {
+        batchMode: batchSel ? batchSel.value : 'single',
+        packetAssign: pktSel ? pktSel.value : 'A',
+        roster: getExamRoster(exam)
+      });
+      return;
+    }
+    $('print-area').innerHTML = reports.buildReportHtml(appState.currentReportType, appState, selectedId);
   }
 
   function exportToExcelCSV() {
@@ -2292,7 +2887,95 @@
     $('btn-dash-scan').addEventListener('click', () => switchTab('scan-jawaban'));
     $('btn-load-sample').addEventListener('click', loadSampleData);
 
-    // Multi-exam Draft List + Detail Page + Edit Button
+    // Multi-exam Draft List + Roster Manager + Detail Page + Edit Button
+    $('subtab-exams').addEventListener('click', () => setExamManagerTab('exams'));
+    $('subtab-rosters').addEventListener('click', () => setExamManagerTab('rosters'));
+
+    $('btn-new-roster').addEventListener('click', () => openRosterEditor(null));
+    $('btn-cancel-roster').addEventListener('click', () => {
+      $('roster-editor-card').classList.add('hidden');
+      editingRosterId = null;
+    });
+    $('btn-parse-roster-paste').addEventListener('click', () => {
+      const raw = $('roster-paste-input').value;
+      const parsed = store.parseRosterText(raw);
+      if (parsed.length === 0) {
+        showToast('Tidak ditemukan nama siswa pada teks yang ditempel.', 'warning');
+        return;
+      }
+      draftRosterStudents = parsed;
+      $('roster-paste-input').value = '';
+      renderRosterStudentsTable();
+      showToast(`${parsed.length} siswa berhasil diuraikan ke tabel roster!`);
+    });
+    $('btn-add-roster-row').addEventListener('click', () => {
+      const used = new Set(draftRosterStudents.map(s => parseInt(s.absen, 10)));
+      let nextAbsen = 1;
+      while (used.has(nextAbsen) && nextAbsen < 255) nextAbsen++;
+      draftRosterStudents.push({ id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, absen: nextAbsen, name: '', nisn: '' });
+      renderRosterStudentsTable();
+    });
+    $('roster-students-tbody').addEventListener('input', (e) => {
+      const el = e.target;
+      const idx = parseInt(el.dataset.idx, 10);
+      if (!Number.isFinite(idx) || !draftRosterStudents[idx]) return;
+      if (el.dataset.action === 'roster-row-absen') {
+        const n = parseInt(el.value, 10);
+        draftRosterStudents[idx].absen = Number.isFinite(n) ? Math.max(1, Math.min(255, n)) : 1;
+      } else if (el.dataset.action === 'roster-row-name') {
+        draftRosterStudents[idx].name = el.value;
+      } else if (el.dataset.action === 'roster-row-nisn') {
+        draftRosterStudents[idx].nisn = el.value;
+      }
+    });
+    $('roster-students-tbody').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-action="roster-row-del"]');
+      if (!del) return;
+      const idx = parseInt(del.dataset.idx, 10);
+      if (Number.isFinite(idx)) {
+        draftRosterStudents.splice(idx, 1);
+        renderRosterStudentsTable();
+      }
+    });
+    $('btn-save-roster').addEventListener('click', saveDraftRoster);
+
+    $('roster-list-grid').addEventListener('click', (e) => {
+      const editBtn = e.target.closest('[data-action="roster-edit"]');
+      if (editBtn) {
+        openRosterEditor(editBtn.dataset.id);
+        return;
+      }
+      const delBtn = e.target.closest('[data-action="roster-delete"]');
+      if (delBtn) {
+        const rid = delBtn.dataset.id;
+        showConfirmModal(
+          'Hapus Roster Kelas?',
+          'Daftar siswa kelas ini akan dihapus dan tautan dari ujian terkait akan dilepas (nilai siswa yang sudah ada tidak terhapus).',
+          () => {
+            appState.rosters = (appState.rosters || []).filter(r => r.id !== rid);
+            (appState.exams || []).forEach(ex => {
+              if (ex && ex.rosterId === rid) ex.rosterId = null;
+            });
+            if (editingRosterId === rid) {
+              $('roster-editor-card').classList.add('hidden');
+              editingRosterId = null;
+            }
+            persistState();
+            renderRostersList();
+            updateDashboard();
+            showToast('Roster kelas berhasil dihapus.');
+          }
+        );
+      }
+    });
+
+    $('exam-roster-select').addEventListener('change', () => {
+      const r = getRosterById($('exam-roster-select').value);
+      if (!r) return;
+      if (!$('exam-class').value.trim()) $('exam-class').value = r.className;
+      if (r.students && r.students.length > 0) $('exam-students-count').value = r.students.length;
+    });
+
     $('btn-new-draft').addEventListener('click', () => {
       const fresh = store.createExamDraft();
       appState.exams.unshift(fresh);
@@ -2420,11 +3103,37 @@
       });
     });
 
-    ['cfg-ljk-shape', 'cfg-mark-style', 'cfg-pgk-scoring', 'cfg-kktp', 'cfg-essay-default-height'].forEach(id => {
+    ['cfg-ljk-shape', 'cfg-ljk-id-mode', 'cfg-packet-mode', 'cfg-mark-style', 'cfg-pgk-scoring', 'cfg-kktp', 'cfg-essay-default-height'].forEach(id => {
       $(id).addEventListener('change', () => {
         readGlobalControlsIntoDraft();
+        renderAllKeyEditorsUI();
         updateLiveLjkPreview(true);
       });
+    });
+
+    $('btn-edit-packet-a').addEventListener('click', () => {
+      activeKeyPacket = 'A';
+      updatePacketEditorBarUI();
+      renderAllKeyEditorsUI();
+      setKeyEditorLockState(!store.isExamEditable(currentExam()));
+      updateLiveLjkPreview(true);
+    });
+    $('btn-edit-packet-b').addEventListener('click', () => {
+      if (draftAnswerKey.packetMode !== 'ab') return;
+      if (!draftAnswerKey.packetB) scoring.syncPacketBStructure(draftAnswerKey);
+      activeKeyPacket = 'B';
+      updatePacketEditorBarUI();
+      renderAllKeyEditorsUI();
+      setKeyEditorLockState(!store.isExamEditable(currentExam()));
+      updateLiveLjkPreview(true);
+    });
+    $('btn-copy-packet-a-to-b').addEventListener('click', () => {
+      if (draftAnswerKey.packetMode !== 'ab') return;
+      draftAnswerKey.packetB = cloneKeyArrays(draftAnswerKey, draftAnswerKey.defaultEssayBoxHeight || 4);
+      activeKeyPacket = 'B';
+      updatePacketEditorBarUI();
+      renderAllKeyEditorsUI();
+      showToast('Seluruh kunci & rubrik Paket A disalin ke Paket B.');
     });
 
     ['cfg-pg-options', 'cfg-pgk-options', 'cfg-jodoh-options'].forEach(id => {
@@ -2437,6 +3146,7 @@
       $('cfg-essay-default-height').value = h;
       draftAnswerKey.defaultEssayBoxHeight = h;
       draftAnswerKey.essayKeys.forEach(e => { e.boxHeight = h; });
+      if (draftAnswerKey.packetMode === 'ab') scoring.syncPacketBStructure(draftAnswerKey);
       renderAllKeyEditorsUI();
       updateLiveLjkPreview(true);
       showToast(`Tinggi kotak seluruh soal Essay diatur ke ${h} baris.`);
@@ -2446,45 +3156,54 @@
       btn.addEventListener('click', () => switchQTypeSubTab(btn.dataset.qtype));
     });
 
-    // Bulk weights
+    // Bulk weights (shared across Packet A & B)
+    const syncSharedAfterEdit = () => {
+      if (draftAnswerKey.packetMode === 'ab') scoring.syncPacketBStructure(draftAnswerKey);
+    };
     $('btn-bulk-pg-weight').addEventListener('click', () => {
       const w = Math.max(0.5, parseFloat($('bulk-pg-weight').value) || 1);
       draftAnswerKey.pgKeys.forEach(k => { k.weight = w; });
+      syncSharedAfterEdit();
       renderAllKeyEditorsUI();
       calculateMaxScoreDisplay();
     });
     $('btn-bulk-pgk-weight').addEventListener('click', () => {
       const w = Math.max(0.5, parseFloat($('bulk-pgk-weight').value) || 2);
       draftAnswerKey.pgKompleksKeys.forEach(k => { k.weight = w; });
+      syncSharedAfterEdit();
       renderAllKeyEditorsUI();
       calculateMaxScoreDisplay();
     });
     $('btn-bulk-bs-weight').addEventListener('click', () => {
       const w = Math.max(0.5, parseFloat($('bulk-bs-weight').value) || 1);
       draftAnswerKey.benarSalahKeys.forEach(k => { k.weight = w; });
+      syncSharedAfterEdit();
       renderAllKeyEditorsUI();
       calculateMaxScoreDisplay();
     });
     $('btn-bulk-jodoh-weight').addEventListener('click', () => {
       const w = Math.max(0.5, parseFloat($('bulk-jodoh-weight').value) || 1);
       draftAnswerKey.menjodohkanKeys.forEach(k => { k.weight = w; });
+      syncSharedAfterEdit();
       renderAllKeyEditorsUI();
       calculateMaxScoreDisplay();
     });
     $('btn-bulk-isian-weight').addEventListener('click', () => {
       const w = Math.max(0.5, parseFloat($('bulk-isian-weight').value) || 2);
       draftAnswerKey.isianSingkatKeys.forEach(k => { k.weight = w; });
+      syncSharedAfterEdit();
       renderAllKeyEditorsUI();
       calculateMaxScoreDisplay();
     });
 
-    // Delegated key clicks & changes for all 6 types
+    // Delegated key clicks & changes for all 6 types (Packet A or Packet B aware)
     $('pg-key-grid').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action="set-pg-key"]');
       if (!btn) return;
       const idx = parseInt(btn.dataset.idx, 10);
-      if (draftAnswerKey.pgKeys[idx]) {
-        draftAnswerKey.pgKeys[idx].key = btn.dataset.opt;
+      const ks = getActiveEditingKeySet();
+      if (ks.pgKeys[idx]) {
+        ks.pgKeys[idx].key = btn.dataset.opt;
         renderAllKeyEditorsUI();
       }
     });
@@ -2495,6 +3214,7 @@
       if (draftAnswerKey.pgKeys[idx]) {
         const w = parseFloat(input.value);
         draftAnswerKey.pgKeys[idx].weight = Number.isFinite(w) && w >= 0 ? w : 0;
+        syncSharedAfterEdit();
         calculateMaxScoreDisplay();
       }
     });
@@ -2503,7 +3223,7 @@
       const btn = e.target.closest('[data-action="toggle-pgk-key"]');
       if (!btn) return;
       const idx = parseInt(btn.dataset.idx, 10);
-      const item = draftAnswerKey.pgKompleksKeys[idx];
+      const item = getActiveEditingKeySet().pgKompleksKeys[idx];
       if (!item) return;
       const opt = btn.dataset.opt;
       const set = new Set(item.keys || []);
@@ -2519,6 +3239,7 @@
       if (draftAnswerKey.pgKompleksKeys[idx]) {
         const w = parseFloat(input.value);
         draftAnswerKey.pgKompleksKeys[idx].weight = Number.isFinite(w) && w >= 0 ? w : 0;
+        syncSharedAfterEdit();
         calculateMaxScoreDisplay();
       }
     });
@@ -2527,8 +3248,9 @@
       const btn = e.target.closest('[data-action="set-bs-key"]');
       if (!btn) return;
       const idx = parseInt(btn.dataset.idx, 10);
-      if (draftAnswerKey.benarSalahKeys[idx]) {
-        draftAnswerKey.benarSalahKeys[idx].key = btn.dataset.opt;
+      const ks = getActiveEditingKeySet();
+      if (ks.benarSalahKeys[idx]) {
+        ks.benarSalahKeys[idx].key = btn.dataset.opt;
         renderAllKeyEditorsUI();
       }
     });
@@ -2539,6 +3261,7 @@
       if (draftAnswerKey.benarSalahKeys[idx]) {
         const w = parseFloat(input.value);
         draftAnswerKey.benarSalahKeys[idx].weight = Number.isFinite(w) && w >= 0 ? w : 0;
+        syncSharedAfterEdit();
         calculateMaxScoreDisplay();
       }
     });
@@ -2547,8 +3270,9 @@
       const btn = e.target.closest('[data-action="set-jodoh-key"]');
       if (!btn) return;
       const idx = parseInt(btn.dataset.idx, 10);
-      if (draftAnswerKey.menjodohkanKeys[idx]) {
-        draftAnswerKey.menjodohkanKeys[idx].key = btn.dataset.opt;
+      const ks = getActiveEditingKeySet();
+      if (ks.menjodohkanKeys[idx]) {
+        ks.menjodohkanKeys[idx].key = btn.dataset.opt;
         renderAllKeyEditorsUI();
       }
     });
@@ -2559,21 +3283,23 @@
       if (draftAnswerKey.menjodohkanKeys[idx]) {
         const w = parseFloat(input.value);
         draftAnswerKey.menjodohkanKeys[idx].weight = Number.isFinite(w) && w >= 0 ? w : 0;
+        syncSharedAfterEdit();
         calculateMaxScoreDisplay();
       }
     });
 
     $('isian-key-list').addEventListener('input', (e) => {
+      const ks = getActiveEditingKeySet();
       const keyIn = e.target.closest('[data-action="set-isian-key"]');
       if (keyIn) {
         const idx = parseInt(keyIn.dataset.idx, 10);
-        if (draftAnswerKey.isianSingkatKeys[idx]) draftAnswerKey.isianSingkatKeys[idx].key = keyIn.value;
+        if (ks.isianSingkatKeys[idx]) ks.isianSingkatKeys[idx].key = keyIn.value;
         return;
       }
       const rubIn = e.target.closest('[data-action="set-isian-rubric"]');
       if (rubIn) {
         const idx = parseInt(rubIn.dataset.idx, 10);
-        if (draftAnswerKey.isianSingkatKeys[idx]) draftAnswerKey.isianSingkatKeys[idx].rubric = rubIn.value;
+        if (ks.isianSingkatKeys[idx]) ks.isianSingkatKeys[idx].rubric = rubIn.value;
       }
     });
     $('isian-key-list').addEventListener('change', (e) => {
@@ -2583,6 +3309,7 @@
         if (draftAnswerKey.isianSingkatKeys[idx]) {
           const w = parseFloat(wIn.value);
           draftAnswerKey.isianSingkatKeys[idx].weight = Number.isFinite(w) && w >= 0 ? w : 0;
+          syncSharedAfterEdit();
           calculateMaxScoreDisplay();
         }
         return;
@@ -2590,7 +3317,10 @@
       const caseIn = e.target.closest('[data-action="set-isian-case"]');
       if (caseIn) {
         const idx = parseInt(caseIn.dataset.idx, 10);
-        if (draftAnswerKey.isianSingkatKeys[idx]) draftAnswerKey.isianSingkatKeys[idx].caseSensitive = caseIn.checked;
+        if (draftAnswerKey.isianSingkatKeys[idx]) {
+          draftAnswerKey.isianSingkatKeys[idx].caseSensitive = caseIn.checked;
+          syncSharedAfterEdit();
+        }
       }
     });
 
@@ -2598,7 +3328,8 @@
       const rubIn = e.target.closest('[data-action="set-essay-rubric"]');
       if (rubIn) {
         const idx = parseInt(rubIn.dataset.idx, 10);
-        if (draftAnswerKey.essayKeys[idx]) draftAnswerKey.essayKeys[idx].rubric = rubIn.value;
+        const ks = getActiveEditingKeySet();
+        if (ks.essayKeys[idx]) ks.essayKeys[idx].rubric = rubIn.value;
       }
     });
     $('essay-key-list').addEventListener('change', (e) => {
@@ -2608,6 +3339,7 @@
         if (draftAnswerKey.essayKeys[idx]) {
           const v = parseFloat(maxIn.value);
           draftAnswerKey.essayKeys[idx].maxScore = Number.isFinite(v) && v >= 0 ? Math.min(100, v) : 0;
+          syncSharedAfterEdit();
           calculateMaxScoreDisplay();
           updateLiveLjkPreview(false);
         }
@@ -2620,15 +3352,22 @@
           const rawStr = String(hIn.value || '').trim();
           const h = rawStr === '' ? NaN : parseInt(rawStr, 10);
           draftAnswerKey.essayKeys[idx].boxHeight = Number.isFinite(h) ? h : NaN;
+          syncSharedAfterEdit();
           updateLiveLjkPreview(true);
         }
       }
     });
 
-    // Validation summary jump links (moves focus into row's first focusable control)
+    // Validation summary jump links (switches Packet A/B & section, then focuses first focusable control)
     $('key-validation-list').addEventListener('click', (e) => {
       const btn = e.target.closest('.validation-link');
       if (!btn) return;
+      const errPkt = btn.dataset.errPacket === 'B' ? 'B' : 'A';
+      if (draftAnswerKey.packetMode === 'ab' && activeKeyPacket !== errPkt) {
+        activeKeyPacket = errPkt;
+        updatePacketEditorBarUI();
+        renderAllKeyEditorsUI();
+      }
       const sec = btn.dataset.errSection;
       const fieldId = btn.dataset.errField;
       if (['pg', 'pgKompleks', 'benarSalah', 'menjodohkan', 'isianSingkat', 'essay'].includes(sec)) {
@@ -2742,6 +3481,17 @@
       $(id).addEventListener('input', () => syncReviewIdentity(false));
       $(id).addEventListener('change', () => syncReviewIdentity(true));
     });
+    $('rev-student-packet').addEventListener('change', () => {
+      const exam = currentExam();
+      const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
+      if (!exam || !sheet) return;
+      sheet.packet = $('rev-student-packet').value === 'B' ? 'B' : 'A';
+      sheet.packetConfidence = 'ok';
+      scoring.recalculateSheetScore(sheet, exam.answerKey);
+      persistState();
+      renderReviewWorkspace();
+      showToast(`Paket lembar diubah ke Paket ${sheet.packet}.`);
+    });
 
     // Single-select OMR taps (PG, Benar/Salah, Menjodohkan)
     const handleSingleOmrTap = (e) => {
@@ -2753,7 +3503,7 @@
       const section = btn.dataset.section;
       const qIdx = parseInt(btn.dataset.qidx, 10);
       const val = btn.dataset.opt || '';
-      const key = exam.answerKey;
+      const key = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
 
       let kObj, options;
       if (section === 'pg') {
@@ -2793,6 +3543,7 @@
       const exam = currentExam();
       const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
       if (!exam || !sheet) return;
+      const effKey = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
       const qIdx = parseInt(btn.dataset.qidx, 10);
       const opt = btn.dataset.opt;
       const set = new Set(sheet.pgKompleksAnswers[qIdx] || []);
@@ -2801,12 +3552,12 @@
       sheet.pgKompleksAnswers[qIdx] = Array.from(set).sort();
       sheet.pgKompleksFlags[qIdx] = sheet.pgKompleksAnswers[qIdx].length > 0 ? 'ok' : 'empty';
 
-      const kObj = exam.answerKey.pgKompleksKeys[qIdx];
-      const pgkOpts = scoring.getOptionLetters(exam.answerKey.pgKompleksOptionsCount, 3, 6, 5);
+      const kObj = effKey.pgKompleksKeys[qIdx];
+      const pgkOpts = scoring.getOptionLetters(effKey.pgKompleksOptionsCount, 3, 6, 5);
       const card = $('rev-pgk-grid').querySelector(`[data-pgk-card="${qIdx}"]`);
       if (card && kObj) {
-        card.className = pgkCardStatusClass(kObj, sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx], exam.answerKey.pgKompleksScoring);
-        card.innerHTML = buildPgkCardInner(kObj, qIdx, sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx], sheet.pgKompleksMarks[qIdx], pgkOpts, exam.answerKey.pgKompleksScoring);
+        card.className = pgkCardStatusClass(kObj, sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx], effKey.pgKompleksScoring);
+        card.innerHTML = buildPgkCardInner(kObj, qIdx, sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx], sheet.pgKompleksMarks[qIdx], pgkOpts, effKey.pgKompleksScoring);
       }
       updateReviewLiveScoreDisplay(sheet);
       persistState();
@@ -2817,10 +3568,11 @@
       const exam = currentExam();
       const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
       if (!exam || !sheet) return;
+      const effKey = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
       const scIn = e.target.closest('[data-action="rev-isian-score"]');
       if (scIn) {
         const iIdx = parseInt(scIn.dataset.iidx, 10);
-        const maxW = (exam.answerKey.isianSingkatKeys[iIdx] && exam.answerKey.isianSingkatKeys[iIdx].weight) || 0;
+        const maxW = (effKey.isianSingkatKeys[iIdx] && effKey.isianSingkatKeys[iIdx].weight) || 0;
         const val = parseFloat(scIn.value);
         const clamped = Number.isNaN(val) ? 0 : Math.min(maxW, Math.max(0, val));
         sheet.isianSingkatScores[iIdx] = clamped;
@@ -2846,8 +3598,9 @@
       const exam = currentExam();
       const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
       if (!exam || !sheet) return;
+      const effKey = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
       const iIdx = parseInt(btn.dataset.iidx, 10);
-      const kObj = exam.answerKey.isianSingkatKeys[iIdx];
+      const kObj = effKey.isianSingkatKeys[iIdx];
       if (!kObj) return;
       const txtEl = $(`rev-isian-text-${iIdx}`);
       const ansText = txtEl ? txtEl.value : (sheet.isianSingkatAnswers[iIdx] || '');
@@ -2869,10 +3622,11 @@
       const exam = currentExam();
       const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
       if (!exam || !sheet) return;
+      const effKey = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
       const scoreIn = e.target.closest('[data-action="rev-essay-score"]');
       if (scoreIn) {
         const eIdx = parseInt(scoreIn.dataset.eidx, 10);
-        const maxS = (exam.answerKey.essayKeys[eIdx] && exam.answerKey.essayKeys[eIdx].maxScore) || 0;
+        const maxS = (effKey.essayKeys[eIdx] && effKey.essayKeys[eIdx].maxScore) || 0;
         const val = parseFloat(scoreIn.value);
         const clamped = Number.isNaN(val) ? 0 : Math.min(maxS, Math.max(0, val));
         sheet.essayScores[eIdx] = clamped;
@@ -2898,8 +3652,9 @@
       const exam = currentExam();
       const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
       if (!exam || !sheet) return;
+      const effKey = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
       const eIdx = parseInt(autoBtn.dataset.eidx, 10);
-      const eObj = exam.answerKey.essayKeys[eIdx];
+      const eObj = effKey.essayKeys[eIdx];
       if (!eObj) return;
       const textEl = $(`rev-essay-text-${eIdx}`);
       const studentText = textEl ? textEl.value : (sheet.essayAnswers[eIdx] || '');
@@ -2969,6 +3724,8 @@
       btn.addEventListener('click', () => preparePrintReport(btn.dataset.report));
     });
     $('report-student-select').addEventListener('change', updatePrintPreview);
+    $('report-ljk-batch-mode').addEventListener('change', updatePrintPreview);
+    $('report-ljk-packet-assign').addEventListener('change', updatePrintPreview);
     $('btn-export-csv').addEventListener('click', exportToExcelCSV);
     $('btn-print-now').addEventListener('click', () => window.print());
 

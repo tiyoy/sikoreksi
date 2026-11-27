@@ -216,8 +216,112 @@
     return sheet;
   }
 
-  function recalculateSheetScore(sheet, answerKey) {
+  function syncPacketBStructure(answerKey) {
     const key = answerKey || {};
+    const validPg = new Set(getOptionLetters(key.optionsCount, 3, 5, 5));
+    const validPgk = new Set(getOptionLetters(key.pgKompleksOptionsCount, 3, 6, 5));
+    const validJodoh = new Set(getOptionLetters(key.menjodohkanOptionsCount, 2, 8, 5));
+    const oldB = (key.packetB && typeof key.packetB === 'object') ? key.packetB : {};
+
+    const pgKeys = (Array.isArray(key.pgKeys) ? key.pgKeys : []).map((base, idx) => {
+      const kb = Array.isArray(oldB.pgKeys) ? oldB.pgKeys[idx] : null;
+      const rawL = kb && typeof kb.key === 'string' ? kb.key.toUpperCase().trim() : '';
+      const fallbackL = validPg.has(String(base.key || '').toUpperCase().trim()) ? String(base.key).toUpperCase().trim() : 'A';
+      return {
+        num: idx + 1,
+        key: validPg.has(rawL) ? rawL : (kb ? 'A' : fallbackL),
+        weight: base.weight
+      };
+    });
+
+    const pgKompleksKeys = (Array.isArray(key.pgKompleksKeys) ? key.pgKompleksKeys : []).map((base, idx) => {
+      const kb = Array.isArray(oldB.pgKompleksKeys) ? oldB.pgKompleksKeys[idx] : null;
+      const arr = kb && Array.isArray(kb.keys)
+        ? Array.from(new Set(kb.keys.map(x => String(x || '').toUpperCase().trim()).filter(x => validPgk.has(x)))).sort()
+        : (Array.isArray(base.keys) ? base.keys.filter(x => validPgk.has(x)) : []);
+      return {
+        num: idx + 1,
+        keys: arr,
+        weight: base.weight
+      };
+    });
+
+    const benarSalahKeys = (Array.isArray(key.benarSalahKeys) ? key.benarSalahKeys : []).map((base, idx) => {
+      const kb = Array.isArray(oldB.benarSalahKeys) ? oldB.benarSalahKeys[idx] : null;
+      const val = kb && typeof kb.key === 'string' ? kb.key.toUpperCase().trim() : '';
+      const fb = base.key === 'S' ? 'S' : 'B';
+      return {
+        num: idx + 1,
+        key: (val === 'B' || val === 'S') ? val : fb,
+        weight: base.weight
+      };
+    });
+
+    const menjodohkanKeys = (Array.isArray(key.menjodohkanKeys) ? key.menjodohkanKeys : []).map((base, idx) => {
+      const kb = Array.isArray(oldB.menjodohkanKeys) ? oldB.menjodohkanKeys[idx] : null;
+      const val = kb && typeof kb.key === 'string' ? kb.key.toUpperCase().trim() : '';
+      const fb = validJodoh.has(String(base.key || '').toUpperCase().trim()) ? String(base.key).toUpperCase().trim() : 'A';
+      return {
+        num: idx + 1,
+        key: validJodoh.has(val) ? val : (kb ? 'A' : fb),
+        weight: base.weight
+      };
+    });
+
+    const isianSingkatKeys = (Array.isArray(key.isianSingkatKeys) ? key.isianSingkatKeys : []).map((base, idx) => {
+      const kb = Array.isArray(oldB.isianSingkatKeys) ? oldB.isianSingkatKeys[idx] : null;
+      return {
+        num: idx + 1,
+        key: kb && typeof kb.key === 'string' ? kb.key : String(base.key || ''),
+        weight: base.weight,
+        rubric: kb && typeof kb.rubric === 'string' ? kb.rubric : String(base.rubric || ''),
+        caseSensitive: Boolean(base.caseSensitive)
+      };
+    });
+
+    const essayKeys = (Array.isArray(key.essayKeys) ? key.essayKeys : []).map((base, idx) => {
+      const kb = Array.isArray(oldB.essayKeys) ? oldB.essayKeys[idx] : null;
+      return {
+        num: idx + 1,
+        rubric: kb && typeof kb.rubric === 'string' ? kb.rubric : String(base.rubric || ''),
+        maxScore: base.maxScore,
+        boxHeight: base.boxHeight
+      };
+    });
+
+    const synced = {
+      pgKeys,
+      pgKompleksKeys,
+      benarSalahKeys,
+      menjodohkanKeys,
+      isianSingkatKeys,
+      essayKeys
+    };
+    if (answerKey && typeof answerKey === 'object') {
+      answerKey.packetB = synced;
+    }
+    return synced;
+  }
+
+  function resolveEffectiveAnswerKey(answerKey, packet) {
+    const key = answerKey || {};
+    if (key.packetMode === 'ab' && packet === 'B' && key.packetB && typeof key.packetB === 'object') {
+      const b = key.packetB;
+      return {
+        ...key,
+        pgKeys: Array.isArray(b.pgKeys) ? b.pgKeys : (key.pgKeys || []),
+        pgKompleksKeys: Array.isArray(b.pgKompleksKeys) ? b.pgKompleksKeys : (key.pgKompleksKeys || []),
+        benarSalahKeys: Array.isArray(b.benarSalahKeys) ? b.benarSalahKeys : (key.benarSalahKeys || []),
+        menjodohkanKeys: Array.isArray(b.menjodohkanKeys) ? b.menjodohkanKeys : (key.menjodohkanKeys || []),
+        isianSingkatKeys: Array.isArray(b.isianSingkatKeys) ? b.isianSingkatKeys : (key.isianSingkatKeys || []),
+        essayKeys: Array.isArray(b.essayKeys) ? b.essayKeys : (key.essayKeys || [])
+      };
+    }
+    return key;
+  }
+
+  function recalculateSheetScore(sheet, answerKey) {
+    const key = resolveEffectiveAnswerKey(answerKey, sheet && sheet.packet);
     const pgKeys = Array.isArray(key.pgKeys) ? key.pgKeys : [];
     const pgkKeys = Array.isArray(key.pgKompleksKeys) ? key.pgKompleksKeys : [];
     const bsKeys = Array.isArray(key.benarSalahKeys) ? key.benarSalahKeys : [];
@@ -429,11 +533,15 @@
     }
 
     const items = [];
+    const isMultiPacket = key.packetMode === 'ab' && key.packetB && typeof key.packetB === 'object';
+    const keyB = isMultiPacket ? resolveEffectiveAnswerKey(key, 'B') : null;
 
     pgKeys.forEach((kObj, idx) => {
-      const expected = String(kObj.key || '').toUpperCase().trim();
+      const expectedA = String(kObj.key || '').toUpperCase().trim();
+      const expectedB = keyB && keyB.pgKeys[idx] ? String(keyB.pgKeys[idx].key || '').toUpperCase().trim() : expectedA;
       let correctCount = 0;
       verified.forEach(s => {
+        const expected = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
         if (String((s.pgAnswers && s.pgAnswers[idx]) || '').toUpperCase().trim() === expected && expected) {
           correctCount++;
         }
@@ -444,7 +552,7 @@
         type: 'pg',
         typeLabel: `PG #${kObj.num}`,
         num: kObj.num,
-        key: expected,
+        key: isMultiPacket ? `${expectedA} | ${expectedB}` : expectedA,
         correctCount,
         wrongCount,
         pctCorrect,
@@ -454,16 +562,21 @@
     });
 
     pgkKeys.forEach((kObj, idx) => {
-      const expectedArr = Array.from(new Set(
-        (Array.isArray(kObj.keys) ? kObj.keys : []).map(x => String(x || '').toUpperCase().trim()).filter(Boolean)
+      const normKeyArr = (arr) => Array.from(new Set(
+        (Array.isArray(arr) ? arr : []).map(x => String(x || '').toUpperCase().trim()).filter(Boolean)
       )).sort();
-      const expectedStr = expectedArr.join(',');
+      const expectedArrA = normKeyArr(kObj.keys);
+      const expectedArrB = keyB && keyB.pgKompleksKeys[idx] ? normKeyArr(keyB.pgKompleksKeys[idx].keys) : expectedArrA;
+      const expectedStrA = expectedArrA.join(',');
+      const expectedStrB = expectedArrB.join(',');
       let correctCount = 0;
       verified.forEach(s => {
+        const expArr = (isMultiPacket && s.packet === 'B') ? expectedArrB : expectedArrA;
+        const expStr = (isMultiPacket && s.packet === 'B') ? expectedStrB : expectedStrA;
         const sel = Array.isArray(s.pgKompleksAnswers && s.pgKompleksAnswers[idx])
-          ? Array.from(new Set(s.pgKompleksAnswers[idx].map(x => String(x || '').toUpperCase().trim()).filter(Boolean))).sort()
+          ? normKeyArr(s.pgKompleksAnswers[idx])
           : [];
-        if (expectedArr.length > 0 && sel.join(',') === expectedStr) correctCount++;
+        if (expArr.length > 0 && sel.join(',') === expStr) correctCount++;
       });
       const wrongCount = verified.length - correctCount;
       const pctCorrect = Math.round((correctCount / verified.length) * 100);
@@ -471,7 +584,7 @@
         type: 'pgKompleks',
         typeLabel: `PGK #${kObj.num}`,
         num: kObj.num,
-        key: expectedStr || '-',
+        key: isMultiPacket ? `${expectedStrA || '-'} | ${expectedStrB || '-'}` : (expectedStrA || '-'),
         correctCount,
         wrongCount,
         pctCorrect,
@@ -481,9 +594,11 @@
     });
 
     bsKeys.forEach((kObj, idx) => {
-      const expected = String(kObj.key || '').toUpperCase().trim();
+      const expectedA = String(kObj.key || '').toUpperCase().trim();
+      const expectedB = keyB && keyB.benarSalahKeys[idx] ? String(keyB.benarSalahKeys[idx].key || '').toUpperCase().trim() : expectedA;
       let correctCount = 0;
       verified.forEach(s => {
+        const expected = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
         if (String((s.benarSalahAnswers && s.benarSalahAnswers[idx]) || '').toUpperCase().trim() === expected && expected) {
           correctCount++;
         }
@@ -494,7 +609,7 @@
         type: 'benarSalah',
         typeLabel: `B/S #${kObj.num}`,
         num: kObj.num,
-        key: expected,
+        key: isMultiPacket ? `${expectedA} | ${expectedB}` : expectedA,
         correctCount,
         wrongCount,
         pctCorrect,
@@ -504,9 +619,11 @@
     });
 
     jodohKeys.forEach((kObj, idx) => {
-      const expected = String(kObj.key || '').toUpperCase().trim();
+      const expectedA = String(kObj.key || '').toUpperCase().trim();
+      const expectedB = keyB && keyB.menjodohkanKeys[idx] ? String(keyB.menjodohkanKeys[idx].key || '').toUpperCase().trim() : expectedA;
       let correctCount = 0;
       verified.forEach(s => {
+        const expected = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
         if (String((s.menjodohkanAnswers && s.menjodohkanAnswers[idx]) || '').toUpperCase().trim() === expected && expected) {
           correctCount++;
         }
@@ -517,7 +634,7 @@
         type: 'menjodohkan',
         typeLabel: `Jodoh #${kObj.num}`,
         num: kObj.num,
-        key: expected,
+        key: isMultiPacket ? `${expectedA} | ${expectedB}` : expectedA,
         correctCount,
         wrongCount,
         pctCorrect,
@@ -672,77 +789,103 @@
     }
 
     const validPgOpts = new Set(getOptionLetters(pgOptsCount, 3, 5, 5));
-    pgKeys.forEach((item, idx) => {
-      const k = String(item && item.key || '').toUpperCase().trim();
-      const w = parseFloat(item && item.weight);
-      if (!validPgOpts.has(k)) {
-        errors.push({ section: 'pg', fieldId: `pg-row-${idx}`, message: `PG #${item.num || idx + 1}: kunci tidak valid untuk opsi aktif.` });
-      }
-      if (!Number.isFinite(w) || w <= 0) {
-        errors.push({ section: 'pg', fieldId: `pg-weight-${idx}`, message: `PG #${item.num || idx + 1}: bobot harus lebih dari 0.` });
-      }
-    });
-
     const validPgkOpts = new Set(getOptionLetters(pgkOptsCount, 3, 6, 5));
-    pgkKeys.forEach((item, idx) => {
-      const keys = Array.isArray(item && item.keys) ? item.keys.map(x => String(x || '').toUpperCase().trim()).filter(Boolean) : [];
-      const w = parseFloat(item && item.weight);
-      if (keys.length === 0 || keys.some(k => !validPgkOpts.has(k))) {
-        errors.push({ section: 'pgKompleks', fieldId: `pgk-row-${idx}`, message: `PG Kompleks #${item.num || idx + 1}: pilih minimal 1 kunci jawaban yang valid.` });
-      }
-      if (!Number.isFinite(w) || w <= 0) {
-        errors.push({ section: 'pgKompleks', fieldId: `pgk-weight-${idx}`, message: `PG Kompleks #${item.num || idx + 1}: bobot harus lebih dari 0.` });
-      }
-    });
-
-    bsKeys.forEach((item, idx) => {
-      const k = String(item && item.key || '').toUpperCase().trim();
-      const w = parseFloat(item && item.weight);
-      if (k !== 'B' && k !== 'S') {
-        errors.push({ section: 'benarSalah', fieldId: `bs-row-${idx}`, message: `Benar/Salah #${item.num || idx + 1}: pilih kunci B (Benar) atau S (Salah).` });
-      }
-      if (!Number.isFinite(w) || w <= 0) {
-        errors.push({ section: 'benarSalah', fieldId: `bs-weight-${idx}`, message: `Benar/Salah #${item.num || idx + 1}: bobot harus lebih dari 0.` });
-      }
-    });
-
     const validJodohOpts = new Set(getOptionLetters(jodohOptsCount, 2, 8, 5));
-    jodohKeys.forEach((item, idx) => {
-      const k = String(item && item.key || '').toUpperCase().trim();
-      const w = parseFloat(item && item.weight);
-      if (!validJodohOpts.has(k)) {
-        errors.push({ section: 'menjodohkan', fieldId: `jodoh-row-${idx}`, message: `Menjodohkan #${item.num || idx + 1}: kunci pasangan tidak valid.` });
-      }
-      if (!Number.isFinite(w) || w <= 0) {
-        errors.push({ section: 'menjodohkan', fieldId: `jodoh-weight-${idx}`, message: `Menjodohkan #${item.num || idx + 1}: bobot harus lebih dari 0.` });
-      }
-    });
 
-    isianKeys.forEach((item, idx) => {
-      const k = String(item && item.key || '').trim();
-      const w = parseFloat(item && item.weight);
-      if (!k) {
-        errors.push({ section: 'isianSingkat', fieldId: `isian-key-${idx}`, message: `Isian Singkat #${item.num || idx + 1}: kunci jawaban wajib diisi.` });
-      }
-      if (!Number.isFinite(w) || w <= 0) {
-        errors.push({ section: 'isianSingkat', fieldId: `isian-weight-${idx}`, message: `Isian Singkat #${item.num || idx + 1}: bobot harus lebih dari 0.` });
-      }
-    });
+    const validateKeySet = (keySet, packetTag) => {
+      const prefix = packetTag === 'B' ? '[Paket B] ' : '';
+      const pushErr = (section, fieldId, msg) => {
+        const entry = { section, fieldId, message: prefix + msg };
+        if (packetTag === 'B') entry.packet = 'B';
+        errors.push(entry);
+      };
 
-    essayKeys.forEach((item, idx) => {
-      const ms = parseFloat(item && item.maxScore);
-      const rub = String(item && item.rubric || '').trim();
-      const bh = parseInt(item && item.boxHeight, 10);
-      if (!Number.isFinite(ms) || ms <= 0) {
-        errors.push({ section: 'essay', fieldId: `essay-max-${idx}`, message: `Essay #${item.num || idx + 1}: skor maksimal harus lebih dari 0.` });
+      const pList = Array.isArray(keySet.pgKeys) ? keySet.pgKeys : [];
+      const pkList = Array.isArray(keySet.pgKompleksKeys) ? keySet.pgKompleksKeys : [];
+      const bList = Array.isArray(keySet.benarSalahKeys) ? keySet.benarSalahKeys : [];
+      const jList = Array.isArray(keySet.menjodohkanKeys) ? keySet.menjodohkanKeys : [];
+      const iList = Array.isArray(keySet.isianSingkatKeys) ? keySet.isianSingkatKeys : [];
+      const eList = Array.isArray(keySet.essayKeys) ? keySet.essayKeys : [];
+
+      pList.forEach((item, idx) => {
+        const k = String(item && item.key || '').toUpperCase().trim();
+        const w = parseFloat(item && item.weight);
+        if (!validPgOpts.has(k)) {
+          pushErr('pg', `pg-row-${idx}`, `PG #${item.num || idx + 1}: kunci tidak valid untuk opsi aktif.`);
+        }
+        if (packetTag !== 'B' && (!Number.isFinite(w) || w <= 0)) {
+          pushErr('pg', `pg-weight-${idx}`, `PG #${item.num || idx + 1}: bobot harus lebih dari 0.`);
+        }
+      });
+
+      pkList.forEach((item, idx) => {
+        const keys = Array.isArray(item && item.keys) ? item.keys.map(x => String(x || '').toUpperCase().trim()).filter(Boolean) : [];
+        const w = parseFloat(item && item.weight);
+        if (keys.length === 0 || keys.some(k => !validPgkOpts.has(k))) {
+          pushErr('pgKompleks', `pgk-row-${idx}`, `PG Kompleks #${item.num || idx + 1}: pilih minimal 1 kunci jawaban yang valid.`);
+        }
+        if (packetTag !== 'B' && (!Number.isFinite(w) || w <= 0)) {
+          pushErr('pgKompleks', `pgk-weight-${idx}`, `PG Kompleks #${item.num || idx + 1}: bobot harus lebih dari 0.`);
+        }
+      });
+
+      bList.forEach((item, idx) => {
+        const k = String(item && item.key || '').toUpperCase().trim();
+        const w = parseFloat(item && item.weight);
+        if (k !== 'B' && k !== 'S') {
+          pushErr('benarSalah', `bs-row-${idx}`, `Benar/Salah #${item.num || idx + 1}: pilih kunci B (Benar) atau S (Salah).`);
+        }
+        if (packetTag !== 'B' && (!Number.isFinite(w) || w <= 0)) {
+          pushErr('benarSalah', `bs-weight-${idx}`, `Benar/Salah #${item.num || idx + 1}: bobot harus lebih dari 0.`);
+        }
+      });
+
+      jList.forEach((item, idx) => {
+        const k = String(item && item.key || '').toUpperCase().trim();
+        const w = parseFloat(item && item.weight);
+        if (!validJodohOpts.has(k)) {
+          pushErr('menjodohkan', `jodoh-row-${idx}`, `Menjodohkan #${item.num || idx + 1}: kunci pasangan tidak valid.`);
+        }
+        if (packetTag !== 'B' && (!Number.isFinite(w) || w <= 0)) {
+          pushErr('menjodohkan', `jodoh-weight-${idx}`, `Menjodohkan #${item.num || idx + 1}: bobot harus lebih dari 0.`);
+        }
+      });
+
+      iList.forEach((item, idx) => {
+        const variants = String(item && item.key || '').split('|').map(v => v.trim()).filter(Boolean);
+        const w = parseFloat(item && item.weight);
+        if (variants.length === 0) {
+          pushErr('isianSingkat', `isian-key-${idx}`, `Isian Singkat #${item.num || idx + 1}: kunci jawaban wajib diisi.`);
+        }
+        if (packetTag !== 'B' && (!Number.isFinite(w) || w <= 0)) {
+          pushErr('isianSingkat', `isian-weight-${idx}`, `Isian Singkat #${item.num || idx + 1}: bobot harus lebih dari 0.`);
+        }
+      });
+
+      eList.forEach((item, idx) => {
+        const ms = parseFloat(item && item.maxScore);
+        const rub = String(item && item.rubric || '').trim();
+        const bh = parseInt(item && item.boxHeight, 10);
+        if (packetTag !== 'B' && (!Number.isFinite(ms) || ms <= 0)) {
+          pushErr('essay', `essay-max-${idx}`, `Essay #${item.num || idx + 1}: skor maksimal harus lebih dari 0.`);
+        }
+        if (!rub) {
+          pushErr('essay', `essay-rubric-${idx}`, `Essay #${item.num || idx + 1}: kunci / rubrik penilaian wajib diisi.`);
+        }
+        if (packetTag !== 'B' && (!Number.isFinite(bh) || bh < 2 || bh > 15)) {
+          pushErr('essay', `essay-height-${idx}`, `Essay #${item.num || idx + 1}: tinggi kotak essay harus antara 2 sampai 15 baris.`);
+        }
+      });
+    };
+
+    validateKeySet(key, 'A');
+    if (key.packetMode === 'ab') {
+      if (!key.packetB || typeof key.packetB !== 'object') {
+        errors.push({ section: 'global', fieldId: 'btn-edit-packet-b', packet: 'B', message: '[Paket B] Kunci Paket B belum dilengkapi.' });
+      } else {
+        validateKeySet(key.packetB, 'B');
       }
-      if (!rub) {
-        errors.push({ section: 'essay', fieldId: `essay-rubric-${idx}`, message: `Essay #${item.num || idx + 1}: kunci / rubrik penilaian wajib diisi.` });
-      }
-      if (!Number.isFinite(bh) || bh < 2 || bh > 15) {
-        errors.push({ section: 'essay', fieldId: `essay-height-${idx}`, message: `Essay #${item.num || idx + 1}: tinggi kotak essay harus antara 2 sampai 15 baris.` });
-      }
-    });
+    }
 
     if (totalQ > 0 && getMaxPossibleScore(key) <= 0) {
       errors.push({ section: 'global', fieldId: 'key-total-max-score', message: 'Total skor maksimal seluruh soal harus lebih dari 0.' });
@@ -760,6 +903,8 @@
     scorePgKompleksItem,
     evaluateShortAnswer,
     normalizeSheetArrays,
+    syncPacketBStructure,
+    resolveEffectiveAnswerKey,
     recalculateSheetScore,
     computeClassStats,
     computeItemAnalysis,

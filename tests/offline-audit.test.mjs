@@ -100,12 +100,12 @@ test('security, mobile PDF fallback, print A4 LJK, and touch target invariants h
   assert.ok(appJs.includes('setTimeout(() => URL.revokeObjectURL'), 'Must defer revokeObjectURL for Safari/iOS compatibility');
 });
 
-test('SIKOREKSI v2 features (Detail/Edit draft, 6 question types, Live LJK preview, pre-save validation, SW v2) are wired', () => {
+test('SIKOREKSI v2 & v3 Phase 1 features (Detail/Edit, 6 types, Roster, Auto-ID LJK, Homography/Auto-Capture, Paket A/B, SW v3) are wired', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const swText = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
 
-  assert.ok(swText.includes("CACHE_NAME = 'sikoreksi-v2'"), 'Expected Service Worker cache bumped to sikoreksi-v2');
+  assert.ok(swText.includes("CACHE_NAME = 'sikoreksi-v3'"), 'Expected Service Worker cache bumped to sikoreksi-v3');
   for (const requiredId of [
     'exam-list-view',
     'exam-detail-view',
@@ -117,15 +117,55 @@ test('SIKOREKSI v2 features (Detail/Edit draft, 6 question types, Live LJK previ
     'rev-pgk-grid',
     'rev-bs-grid',
     'rev-jodoh-grid',
-    'rev-isian-list'
+    'rev-isian-list',
+    // v3 Phase 1 DOM IDs
+    'subtab-exams',
+    'subtab-rosters',
+    'roster-manager-view',
+    'roster-list-grid',
+    'roster-editor-card',
+    'roster-class-name',
+    'roster-paste-input',
+    'btn-parse-roster-paste',
+    'roster-students-tbody',
+    'btn-save-roster',
+    'exam-roster-select',
+    'cfg-ljk-id-mode',
+    'cfg-packet-mode',
+    'packet-editor-bar',
+    'btn-edit-packet-a',
+    'btn-edit-packet-b',
+    'btn-copy-packet-a-to-b',
+    'camera-overlay',
+    'cfg-camera-autocapture',
+    'camera-lock-status',
+    'rev-student-packet',
+    'rev-id-status-badge',
+    'rev-rotation-badge',
+    'dash-missing-box',
+    'dash-missing-list',
+    'grades-missing-box',
+    'grades-missing-list',
+    'report-ljk-controls',
+    'report-ljk-batch-mode',
+    'report-ljk-packet-assign'
   ]) {
-    assert.ok(html.includes(`id="${requiredId}"`), `Missing v2 DOM ID in index.html: ${requiredId}`);
+    assert.ok(html.includes(`id="${requiredId}"`), `Missing required DOM ID in index.html: ${requiredId}`);
   }
   assert.ok(appJs.includes('validateExamDraft'), 'app.js must run validateExamDraft before saving');
   assert.ok(appJs.includes('isExamEditable'), 'app.js must enforce isExamEditable on Detail Edit flow');
+  assert.ok(appJs.includes('parseRosterText'), 'app.js must wire Roster Excel/CSV paste via store.parseRosterText');
+  assert.ok(appJs.includes('computeHomography'), 'app.js must use omr.computeHomography for calibration overlay');
+  assert.ok(appJs.includes('computeFrameSharpness'), 'app.js must check sharpness during camera auto-capture');
+  assert.ok(appJs.includes('resolveEffectiveAnswerKey'), 'app.js must resolve active Packet A/B key in review');
 
-  // v2 review regression invariants
+  // v2 & v3 review regression invariants
   const css = fs.readFileSync(path.join(ROOT, 'css/styles.css'), 'utf8');
   assert.match(css, /\.ljk-svg-wrap,\s*\.ljk-isian-item,\s*\.ljk-essay-item\s*\{\s*break-inside:\s*avoid;/, 'Print break-inside: avoid must target .ljk-svg-wrap, .ljk-isian-item, and .ljk-essay-item rather than clipping whole .report-ljk');
   assert.equal(/\.report-ljk\s*\{\s*break-inside:\s*avoid/.test(css), false, 'Whole .report-ljk must not lock multi-page LJKs with break-inside: avoid');
+  assert.match(css, /\.camera-overlay-canvas\s*\{[^}]*object-fit:\s*cover;/, 'Camera overlay canvas must use object-fit: cover to match cropped <video>');
+  assert.ok(html.includes('id="rev-packet-status-badge"'), 'Review header must display packet confidence warning badge in multi-packet mode');
+  assert.ok(appJs.includes('cameraSessionToken'), 'startCameraWithFacing must guard async getUserMedia against tab-switch race');
+  assert.ok(appJs.includes('isCapturingCamera'), 'captureCameraPhoto must guard against overlapping capture calls');
+  assert.ok(appJs.includes('packetConfidence'), 'app.js must surface packetConfidence warnings and preserve manual packet during recalibration');
 });

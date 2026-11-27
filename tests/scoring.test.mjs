@@ -331,3 +331,154 @@ test('validateExamDraft blocks invalid configs and passes complete 6-type drafts
   assert.equal(validRes.valid, true, `Unexpected errors: ${JSON.stringify(validRes.errors)}`);
   assert.equal(validRes.errors.length, 0);
 });
+
+test('syncPacketBStructure and resolveEffectiveAnswerKey keep Packet B aligned with Packet A changes', () => {
+  const key = {
+    kktp: 75,
+    packetMode: 'ab',
+    optionsCount: 4,
+    pgKompleksOptionsCount: 4,
+    menjodohkanOptionsCount: 4,
+    pgKompleksScoring: 'partial',
+    pgKeys: [
+      { num: 1, key: 'A', weight: 2 },
+      { num: 2, key: 'C', weight: 3 },
+      { num: 3, key: 'D', weight: 2 }
+    ],
+    pgKompleksKeys: [{ num: 1, keys: ['A', 'C'], weight: 4 }],
+    benarSalahKeys: [{ num: 1, key: 'B', weight: 2 }],
+    menjodohkanKeys: [{ num: 1, key: 'D', weight: 2 }],
+    isianSingkatKeys: [{ num: 1, key: 'Fotosintesis', weight: 3, rubric: 'A', caseSensitive: false }],
+    essayKeys: [{ num: 1, rubric: 'Rubrik A', maxScore: 10, boxHeight: 5 }],
+    packetB: {
+      pgKeys: [
+        { num: 1, key: 'E', weight: 1 }, // E out of range for 4 opts -> resets cleanly
+        { num: 2, key: 'B', weight: 1 }  // weight syncs to 3
+      ],
+      pgKompleksKeys: [{ num: 1, keys: ['B', 'F'], weight: 1 }], // F out of range -> kept ['B']
+      benarSalahKeys: [{ num: 1, key: 'S', weight: 1 }],
+      menjodohkanKeys: [{ num: 1, key: 'A', weight: 1 }],
+      isianSingkatKeys: [{ num: 1, key: 'Respirasi', weight: 1, rubric: 'B', caseSensitive: true }],
+      essayKeys: [{ num: 1, rubric: 'Rubrik B', maxScore: 5, boxHeight: 2 }]
+    }
+  };
+
+  const synced = scoring.syncPacketBStructure(key);
+  assert.equal(synced.pgKeys.length, 3);
+  assert.equal(synced.pgKeys[0].key, 'A'); // clamped out-of-range E
+  assert.equal(synced.pgKeys[0].weight, 2);
+  assert.equal(synced.pgKeys[1].key, 'B'); // preserved
+  assert.equal(synced.pgKeys[1].weight, 3);
+  assert.equal(synced.pgKeys[2].key, 'D'); // initialized from Packet A
+  assert.deepEqual(synced.pgKompleksKeys[0].keys, ['B']);
+  assert.equal(synced.pgKompleksKeys[0].weight, 4);
+  assert.equal(synced.benarSalahKeys[0].key, 'S');
+  assert.equal(synced.menjodohkanKeys[0].key, 'A');
+  assert.equal(synced.isianSingkatKeys[0].key, 'Respirasi');
+  assert.equal(synced.isianSingkatKeys[0].caseSensitive, false); // synced with A
+  assert.equal(synced.essayKeys[0].rubric, 'Rubrik B');
+  assert.equal(synced.essayKeys[0].maxScore, 10);
+  assert.equal(synced.essayKeys[0].boxHeight, 5);
+
+  const effA = scoring.resolveEffectiveAnswerKey(key, 'A');
+  const effB = scoring.resolveEffectiveAnswerKey(key, 'B');
+  assert.equal(effA.pgKeys[1].key, 'C');
+  assert.equal(effB.pgKeys[1].key, 'B');
+  assert.equal(effB.kktp, 75);
+});
+
+test('recalculateSheetScore and computeItemAnalysis evaluate Packet A and Packet B students together', () => {
+  const key = {
+    kktp: 75,
+    packetMode: 'ab',
+    optionsCount: 4,
+    pgKompleksOptionsCount: 4,
+    pgKompleksScoring: 'partial',
+    menjodohkanOptionsCount: 4,
+    pgKeys: [
+      { num: 1, key: 'A', weight: 2 },
+      { num: 2, key: 'B', weight: 2 }
+    ],
+    pgKompleksKeys: [{ num: 1, keys: ['A', 'C'], weight: 4 }],
+    benarSalahKeys: [{ num: 1, key: 'B', weight: 2 }],
+    menjodohkanKeys: [{ num: 1, key: 'D', weight: 2 }],
+    isianSingkatKeys: [],
+    essayKeys: [],
+    packetB: {
+      pgKeys: [
+        { num: 1, key: 'D', weight: 2 },
+        { num: 2, key: 'C', weight: 2 }
+      ],
+      pgKompleksKeys: [{ num: 1, keys: ['B', 'D'], weight: 4 }],
+      benarSalahKeys: [{ num: 1, key: 'S', weight: 2 }],
+      menjodohkanKeys: [{ num: 1, key: 'A', weight: 2 }],
+      isianSingkatKeys: [],
+      essayKeys: []
+    }
+  };
+
+  const stuA = {
+    verified: true,
+    studentName: 'Ani (A)',
+    packet: 'A',
+    pgAnswers: ['A', 'B'],
+    pgKompleksAnswers: [['A', 'C']],
+    benarSalahAnswers: ['B'],
+    menjodohkanAnswers: ['D']
+  };
+  const stuB = {
+    verified: true,
+    studentName: 'Budi (B)',
+    packet: 'B',
+    pgAnswers: ['D', 'A'], // #1 right, #2 wrong for Packet B
+    pgKompleksAnswers: [['B', 'D']],
+    benarSalahAnswers: ['S'],
+    menjodohkanAnswers: ['A']
+  };
+
+  const stA = scoring.recalculateSheetScore(stuA, key);
+  const stB = scoring.recalculateSheetScore(stuB, key);
+  assert.equal(stA.finalGrade, 100);
+  assert.equal(stB.correct, 4);
+  assert.equal(stB.wrong, 1);
+  assert.equal(stB.totalScore, 10);
+  assert.equal(stB.finalGrade, 83.3);
+
+  const analysis = scoring.computeItemAnalysis([stuA, stuB], key);
+  assert.equal(analysis.items[0].pctCorrect, 100); // Both got #1 right on their own packet
+  assert.equal(analysis.items[0].key, 'A | D');
+  assert.equal(analysis.items[1].pctCorrect, 50);  // Ani right, Budi wrong
+  assert.equal(analysis.items[2].pctCorrect, 100); // PGK #1 both right
+  assert.equal(analysis.items[2].key, 'A,C | B,D');
+});
+
+test('validateExamDraft checks Packet B keys when packetMode is ab and marks errors with packet B', () => {
+  const key = {
+    kktp: 75,
+    packetMode: 'ab',
+    optionsCount: 4,
+    pgKompleksOptionsCount: 4,
+    menjodohkanOptionsCount: 4,
+    defaultEssayBoxHeight: 4,
+    pgKeys: [{ num: 1, key: 'A', weight: 2 }],
+    pgKompleksKeys: [{ num: 1, keys: ['A'], weight: 2 }],
+    benarSalahKeys: [{ num: 1, key: 'B', weight: 1 }],
+    menjodohkanKeys: [{ num: 1, key: 'C', weight: 1 }],
+    isianSingkatKeys: [{ num: 1, key: 'Jakarta', weight: 2, rubric: '', caseSensitive: false }],
+    essayKeys: [{ num: 1, rubric: 'Rubrik A', maxScore: 10, boxHeight: 4 }],
+    packetB: {
+      pgKeys: [{ num: 1, key: 'Z', weight: 2 }],
+      pgKompleksKeys: [{ num: 1, keys: [], weight: 2 }],
+      benarSalahKeys: [{ num: 1, key: 'B', weight: 1 }],
+      menjodohkanKeys: [{ num: 1, key: 'C', weight: 1 }],
+      isianSingkatKeys: [{ num: 1, key: '   ', weight: 2 }],
+      essayKeys: [{ num: 1, rubric: '', maxScore: 10, boxHeight: 4 }]
+    }
+  };
+
+  const res = scoring.validateExamDraft({}, key, { requireExamInfo: false });
+  assert.equal(res.valid, false);
+  const bErrors = res.errors.filter(e => e.packet === 'B');
+  assert.equal(bErrors.length, 4);
+  assert.ok(bErrors.every(e => e.message.startsWith('[Paket B] ')));
+});

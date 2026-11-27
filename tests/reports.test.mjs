@@ -241,3 +241,140 @@ test('buildLjkSvg uses light guide color (#cbd5e1), separates multi-section head
     assert.ok(rightEdge <= nextLeft + 0.01, `Menjodohkan boxes overlap: ${rightEdge} > ${nextLeft}`);
   }
 });
+
+test('buildLjkSvg renders asymmetric 24x24 TL fiducial, 12-bit binary ID strip, and bubble2 + Packet A/B cells', () => {
+  const binaryKey = {
+    ljkIdMode: 'binary',
+    packetMode: 'ab',
+    ljkOptionShape: 'box',
+    optionsCount: 4,
+    pgKeys: [{ num: 1, key: 'A', weight: 1 }],
+    pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: []
+  };
+  const svgBin = reports.buildLjkSvg(binaryKey, { absen: 12, packet: 'B' });
+  assert.ok(svgBin.includes('data-fiducial="tl"') && /data-fiducial="tl"[^>]*width="24"/.test(svgBin), 'Expected 24x24 asymmetric TL fiducial');
+  assert.ok(/data-fiducial="tr"[^>]*width="18"/.test(svgBin), 'Expected 18x18 TR fiducial');
+  const bitMatches = svgBin.match(/data-id-bit="/g) || [];
+  assert.equal(bitMatches.length, 12, 'Expected 12 binary strip cells');
+  assert.ok(svgBin.includes('data-id-bit="0" data-bit-val="1"'), 'Sync bit 0 must be 1');
+  assert.ok(svgBin.includes('data-id-bit="9" data-bit-val="1"'), 'Packet B bit 9 must be 1');
+
+  const bubbleKey = {
+    ljkIdMode: 'bubble2',
+    packetMode: 'ab',
+    ljkOptionShape: 'circle',
+    optionsCount: 4,
+    pgKeys: [{ num: 1, key: 'A', weight: 1 }],
+    pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: []
+  };
+  const svgBub = reports.buildLjkSvg(bubbleKey);
+  assert.equal((svgBub.match(/data-absen-row="tens"/g) || []).length, 10);
+  assert.equal((svgBub.match(/data-absen-row="ones"/g) || []).length, 10);
+  assert.ok(svgBub.includes('data-packet-bubble="A"'));
+  assert.ok(svgBub.includes('data-packet-bubble="B"'));
+});
+
+test('buildReportHtml template-ljk batchMode=roster prints personalized pages with alternate A/B packets and escapes XSS', () => {
+  const roster = {
+    id: 'r1',
+    className: 'X Fase E',
+    students: [
+      { id: 'u1', absen: 1, name: 'Ani <script>x</script>', nisn: '101' },
+      { id: 'u2', absen: 2, name: 'Budi Santoso', nisn: '102' },
+      { id: 'u3', absen: 3, name: 'Citra Dewi', nisn: '103' }
+    ]
+  };
+  const exam = {
+    id: 'ex1',
+    rosterId: 'r1',
+    examInfo: { school: 'SMAN 1', teacher: 'Ibu Rina', subject: 'IPA', className: 'X Fase E', semester: 'Ganjil', year: '2026/2027', type: 'STS' },
+    answerKey: {
+      kktp: 75,
+      ljkIdMode: 'binary',
+      packetMode: 'ab',
+      ljkOptionShape: 'box',
+      optionsCount: 4,
+      pgKeys: [{ num: 1, key: 'A', weight: 2 }],
+      pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: []
+    },
+    sheets: []
+  };
+
+  const html = reports.buildReportHtml('template-ljk', exam, {
+    batchMode: 'roster',
+    packetAssign: 'alternate',
+    roster
+  });
+
+  assert.equal((html.match(/class="report-doc report-ljk/g) || []).length, 3);
+  assert.equal((html.match(/print-page-break/g) || []).length, 2);
+  assert.ok(!html.includes('<script>'), 'XSS payload in student name must be escaped');
+  assert.ok(html.includes('Ani &lt;script&gt;x&lt;/script&gt;'));
+  assert.ok(html.includes('Budi Santoso'));
+  assert.ok(html.includes('Paket A'));
+  assert.ok(html.includes('Paket B'));
+  // Student 1 (absen 1 -> Packet A: bit 9 = 0), Student 2 (absen 2 -> Packet B: bit 9 = 1)
+  assert.ok(html.includes('data-id-bit="9" data-bit-val="0"'));
+  assert.ok(html.includes('data-id-bit="9" data-bit-val="1"'));
+});
+
+test('buildGradesCsv adds Paket column only for packetMode=ab, lembar-siswa resolves Packet B keys, and daftar-nilai notes missing students', () => {
+  const roster = {
+    id: 'r2',
+    className: 'XI IPA',
+    students: [
+      { id: 'u1', absen: 1, name: 'Ani', nisn: '001' },
+      { id: 'u2', absen: 2, name: 'Fajar Belum Hadir', nisn: '002' }
+    ]
+  };
+  const multiPacketState = {
+    activeExamId: 'ex_ab',
+    rosters: [roster],
+    exams: [
+      {
+        id: 'ex_ab',
+        rosterId: 'r2',
+        examInfo: { school: 'SMAN 1', teacher: 'Pak Dedi', subject: 'Fisika', className: 'XI IPA', semester: 'Ganjil', year: '2026/2027', type: 'PH' },
+        answerKey: {
+          kktp: 75,
+          packetMode: 'ab',
+          optionsCount: 4,
+          pgKeys: [{ num: 1, key: 'A', weight: 5 }],
+          pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: [],
+          packetB: {
+            pgKeys: [{ num: 1, key: 'D', weight: 5 }],
+            pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: []
+          }
+        },
+        sheets: [
+          {
+            id: 'shB',
+            verified: true,
+            rosterStudentId: 'u1',
+            detectedAbsen: 1,
+            packet: 'B',
+            studentName: 'Ani',
+            studentNumber: '001',
+            studentClass: 'XI IPA',
+            pgAnswers: ['D'],
+            stats: { correct: 1, wrong: 0, empty: 0, pgScore: 5, essayScore: 0, totalScore: 5, maxScore: 5, finalGrade: 100 }
+          }
+        ]
+      }
+    ]
+  };
+
+  const csv = reports.buildGradesCsv(multiPacketState);
+  const lines = csv.slice(1).trim().split('\n');
+  assert.equal(lines[0].split(',').length, 17, 'Expected 17 columns with Paket in packetMode=ab');
+  assert.ok(lines[0].includes(',Kelas,Paket,Benar Obj'));
+  assert.ok(lines[1].includes(',XI IPA,B,1,'));
+
+  const studentHtml = reports.buildReportHtml('lembar-siswa', multiPacketState, 'shB');
+  assert.ok(studentHtml.includes('Paket B'));
+  assert.ok(studentHtml.includes('(Knc: D)'), 'Packet B student must compare against Packet B key D');
+  assert.ok(studentHtml.includes('is-ok'), 'Packet B answer D must be marked correct');
+
+  const daftarHtml = reports.buildReportHtml('daftar-nilai', multiPacketState);
+  assert.ok(daftarHtml.includes('Fajar Belum Hadir'), 'Missing roster student should be listed in daftar-nilai note');
+});
