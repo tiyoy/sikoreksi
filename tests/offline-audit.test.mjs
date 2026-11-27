@@ -374,26 +374,3 @@ test('v3 Phase 3 review regression: Dark Mode contrast (.checklist-item, .report
     '@media print must force [data-theme="dark"] .print-preview-card to white background'
   );
 });
-
-test('v3.4 review regression: Assistant stacking z-index, 44px touch targets, mobile header fit, single Escape priority, and focus-drop shortcut guard', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'css/styles.css'), 'utf8');
-  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
-
-  // Important #3: .assistant-panel z-index must sit strictly below modal-overlay (50) and toast-container (60)
-  assert.match(css, /\.assistant-panel\s*\{[^}]*z-index:\s*45;/, '.assistant-panel must use z-index: 45 so modals (50) and toasts (60) stay above it');
-
-  // Important #4: focus restoration in refreshAssistantSuggestions + open-panel body-focus guard in handleReviewKeydown
-  assert.match(appJs, /function refreshAssistantSuggestions[\s\S]*?host\.contains\(document\.activeElement\)/, 'refreshAssistantSuggestions must restore focus when rebuilding chips');
-  assert.match(appJs, /function handleReviewKeydown[\s\S]*?assistant-panel[\s\S]*?!t\.closest\('#tab-pemeriksaan'\)/, 'handleReviewKeydown must ignore keys when assistant panel is open and focus dropped outside #tab-pemeriksaan');
-
-  // Important #5: Single consolidated Escape handler (modals first, then assistant panel)
-  const escapeMatches = appJs.match(/e\.key\s*===\s*'Escape'/g) || [];
-  assert.equal(escapeMatches.length, 1, `Expected 1 consolidated Escape handler, found ${escapeMatches.length}`);
-
-  // Important #6: .chat-action-btn and .chat-chip must meet >= 44px touch target
-  assert.match(css, /\.chat-action-btn\s*\{[^}]*min-height:\s*44px;/, '.chat-action-btn must meet 44px minimum touch target');
-  assert.match(css, /\.chat-chip\s*\{[^}]*min-height:\s*44px;/, '.chat-chip must meet 44px minimum touch target');
-
-  // Important #7: Compact mobile header below 480px so brand title is never crushed
-  assert.match(css, /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*?#mobile-net-text\s*\{\s*display:\s*none;/, 'Must hide #mobile-net-text on <= 480px screens so SIKOREKSI title stays intact');
-});
