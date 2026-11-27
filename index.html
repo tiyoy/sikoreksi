@@ -101,6 +101,7 @@
           <span data-icon="wifi" data-icon-class="icon-sm"></span>
           <span id="mobile-net-text">Lokal Siap</span>
         </span>
+        <button type="button" id="btn-assistant-mobile" class="icon-btn" aria-label="Buka Asisten Lokal SIKOREKSI" title="Tanya Asisten AI (Offline)" data-icon="bot"></button>
         <button type="button" id="btn-theme-toggle-mobile" class="icon-btn" aria-label="Ganti mode terang atau gelap" title="Mode Gelap / Terang" data-icon="moon"></button>
         <button type="button" id="mobile-menu-btn" class="icon-btn" aria-label="Buka menu navigasi" aria-expanded="false" data-icon="menu" data-icon-class="icon-lg"></button>
       </div>
@@ -151,6 +152,10 @@
       </nav>
 
       <div class="sidebar-footer">
+        <button type="button" id="btn-assistant-sidebar" class="sidebar-assistant-btn" aria-label="Buka Asisten Lokal SIKOREKSI">
+          <span data-icon="bot" data-icon-class="icon-sm"></span>
+          <span>Tanya Asisten AI</span>
+        </button>
         <button type="button" id="btn-theme-toggle-sidebar" class="sidebar-theme-btn" aria-label="Ganti mode terang atau gelap">
           <span data-icon="moon" data-icon-class="icon-sm"></span>
           <span>Mode Gelap</span>
@@ -1574,6 +1579,49 @@
     </nav>
   </div>
 
+  <!-- Local Offline AI / FAQ Assistant (Desktop FAB + Floating/Mobile Fullscreen Panel) -->
+  <button type="button" id="btn-assistant-fab" class="assistant-fab no-print" aria-label="Buka Asisten Lokal SIKOREKSI" aria-controls="assistant-panel" aria-expanded="false">
+    <span class="assistant-fab-icon" data-icon="bot"></span>
+    <span>Tanya Asisten</span>
+  </button>
+
+  <section id="assistant-panel" class="assistant-panel hidden no-print" role="dialog" aria-modal="false" aria-labelledby="assistant-panel-title">
+    <header class="assistant-head">
+      <div class="assistant-head-brand">
+        <span class="assistant-avatar" data-icon="bot"></span>
+        <div style="min-width: 0;">
+          <h2 id="assistant-panel-title" class="assistant-title">Asisten SIKOREKSI</h2>
+          <p class="assistant-subtitle">AI Panduan Lokal &bull; 100% Offline Tanpa API Key</p>
+        </div>
+      </div>
+      <div class="assistant-head-actions">
+        <button type="button" id="btn-assistant-reset" class="icon-btn" aria-label="Mulai ulang percakapan" title="Reset Obrolan" data-icon="rotate"></button>
+        <button type="button" id="btn-assistant-close" class="icon-btn" aria-label="Tutup Asisten" title="Tutup (Esc)" data-icon="close"></button>
+      </div>
+    </header>
+
+    <div id="assistant-messages" class="assistant-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+
+    <div class="assistant-quick-wrap">
+      <div class="assistant-quick-label">Saran cepat untuk halaman ini:</div>
+      <div id="assistant-quick-chips" class="assistant-quick-chips"></div>
+    </div>
+
+    <form id="assistant-form" class="assistant-form" autocomplete="off">
+      <input
+        type="text"
+        id="assistant-input"
+        class="field-input assistant-input"
+        maxlength="240"
+        placeholder="Tanya cara pakai SIKOREKSI atau status ujian..."
+        aria-label="Ketik pertanyaan untuk Asisten Lokal SIKOREKSI"
+      />
+      <button type="submit" id="btn-assistant-send" class="btn btn-primary assistant-send-btn" aria-label="Kirim pertanyaan" title="Kirim">
+        <span data-icon="send" data-icon-class="icon-sm"></span>
+      </button>
+    </form>
+  </section>
+
   <!-- Zero-Dependency Classic Scripts (Compatible with file:// AND PWA offline) -->
   <script defer src="./js/icons.js"></script>
   <script defer src="./js/scoring.js"></script>
@@ -1582,6 +1630,7 @@
   <script defer src="./js/reports.js"></script>
   <script defer src="./js/xlsx.js"></script>
   <script defer src="./js/store.js"></script>
+  <script defer src="./js/assistant.js"></script>
   <script defer src="./js/chart.js"></script>
   <script defer src="./js/app.js"></script>
 </body>

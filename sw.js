@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'sikoreksi-v3.3';
+const CACHE_NAME = 'sikoreksi-v3.4';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const PRECACHE_ASSETS = [
   './js/reports.js',
   './js/xlsx.js',
   './js/store.js',
+  './js/assistant.js',
   './js/chart.js',
   './js/app.js'
 ];

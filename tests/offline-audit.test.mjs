@@ -19,6 +19,7 @@ const PROD_FILES = [
   'js/reports.js',
   'js/xlsx.js',
   'js/store.js',
+  'js/assistant.js',
   'js/chart.js',
   'js/app.js'
 ];
@@ -106,9 +107,11 @@ test('SIKOREKSI v2 & v3 Phase 1 features (Detail/Edit, 6 types, Roster, Auto-ID 
   const swText = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
 
-  assert.ok(swText.includes("CACHE_NAME = 'sikoreksi-v3.3'"), 'Expected Service Worker cache bumped to sikoreksi-v3.3');
+  assert.ok(swText.includes("CACHE_NAME = 'sikoreksi-v3.4'"), 'Expected Service Worker cache bumped to sikoreksi-v3.4');
   assert.ok(swText.includes("'./js/xlsx.js'"), 'Expected sw.js to precache ./js/xlsx.js');
+  assert.ok(swText.includes("'./js/assistant.js'"), 'Expected sw.js to precache ./js/assistant.js');
   assert.ok(html.includes('src="./js/xlsx.js"'), 'Expected index.html to load ./js/xlsx.js');
+  assert.ok(html.includes('src="./js/assistant.js"'), 'Expected index.html to load ./js/assistant.js');
   for (const requiredId of [
     'exam-list-view',
     'exam-detail-view',
@@ -197,7 +200,19 @@ test('SIKOREKSI v2 & v3 Phase 1 features (Detail/Edit, 6 types, Roster, Auto-ID 
     'btn-prune-verified-attachments',
     'review-empty-title',
     'review-empty-desc',
-    'btn-disable-unverified-filter'
+    'btn-disable-unverified-filter',
+    // v3.4 Local Assistant DOM IDs
+    'btn-assistant-fab',
+    'btn-assistant-sidebar',
+    'btn-assistant-mobile',
+    'assistant-panel',
+    'assistant-messages',
+    'assistant-quick-chips',
+    'assistant-form',
+    'assistant-input',
+    'btn-assistant-send',
+    'btn-assistant-reset',
+    'btn-assistant-close'
   ]) {
     assert.ok(html.includes(`id="${requiredId}"`), `Missing required DOM ID in index.html: ${requiredId}`);
   }
@@ -233,9 +248,17 @@ test('SIKOREKSI v2 & v3 Phase 1 features (Detail/Edit, 6 types, Roster, Auto-ID 
   assert.ok(appJs.includes('isRotatingReviewImage'), 'app.js must guard manual 90-degree rotation against double clicks');
   assert.ok(appJs.includes('stashedPacketB'), 'app.js must stash Packet B during ab->single toggle in editor');
 
+  // v3.4 Local AI/FAQ Assistant invariants
+  assert.ok(appJs.includes('openAssistantPanel'), 'app.js must implement openAssistantPanel');
+  assert.ok(appJs.includes('handleAssistantSubmit'), 'app.js must implement handleAssistantSubmit');
+  assert.ok(appJs.includes('refreshAssistantSuggestions'), 'app.js must refresh assistant suggestions on tab changes');
+  assert.ok(appJs.includes("closest('#assistant-panel')"), 'app.js must isolate Fast Review shortcuts when focus is inside #assistant-panel');
+
   // v2 & v3 review regression invariants
   const css = fs.readFileSync(path.join(ROOT, 'css/styles.css'), 'utf8');
   assert.ok(css.includes('[data-theme="dark"]'), 'css/styles.css must define [data-theme="dark"] theme tokens');
+  assert.match(css, /\.assistant-fab\s*\{[^}]*display:\s*none;/, '.assistant-fab must be hidden by default on mobile so .bottom-nav is never obscured');
+  assert.ok(css.includes('[data-theme="dark"] .assistant-panel'), 'css/styles.css must define Dark Mode styling for .assistant-panel');
   assert.match(css, /\.roster-row-input\s*\{[^}]*min-height:\s*44px;/, '.roster-row-input must meet 44px touch target');
   assert.match(css, /\.tp-tag-input\s*\{[^}]*min-height:\s*44px;/, '.tp-tag-input must meet 44px touch target');
   assert.match(css, /@media print\s*\{[\s\S]*?background:\s*#ffffff\s*!important;/, '@media print must force light paper background even in Dark Mode');
@@ -256,7 +279,9 @@ test('v3 Phase 2 review regression: Fast Review shortcuts let F select option F 
   req('../js/omr.js');
   req('../js/pdf-extract.js');
   req('../js/reports.js');
+  req('../js/xlsx.js');
   req('../js/store.js');
+  req('../js/assistant.js');
   const appMod = req('../js/app.js');
   assert.equal(typeof appMod.resolveFastReviewShortcut, 'function', 'app.js must expose resolveFastReviewShortcut');
 
@@ -348,4 +373,27 @@ test('v3 Phase 3 review regression: Dark Mode contrast (.checklist-item, .report
     /@media print\s*\{[\s\S]*?\[data-theme="dark"\]\s+\.print-preview-card[\s\S]*?background:\s*#ffffff\s*!important;/,
     '@media print must force [data-theme="dark"] .print-preview-card to white background'
   );
+});
+
+test('v3.4 review regression: Assistant stacking z-index, 44px touch targets, mobile header fit, single Escape priority, and focus-drop shortcut guard', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css/styles.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+
+  // Important #3: .assistant-panel z-index must sit strictly below modal-overlay (50) and toast-container (60)
+  assert.match(css, /\.assistant-panel\s*\{[^}]*z-index:\s*45;/, '.assistant-panel must use z-index: 45 so modals (50) and toasts (60) stay above it');
+
+  // Important #4: focus restoration in refreshAssistantSuggestions + open-panel body-focus guard in handleReviewKeydown
+  assert.match(appJs, /function refreshAssistantSuggestions[\s\S]*?host\.contains\(document\.activeElement\)/, 'refreshAssistantSuggestions must restore focus when rebuilding chips');
+  assert.match(appJs, /function handleReviewKeydown[\s\S]*?assistant-panel[\s\S]*?!t\.closest\('#tab-pemeriksaan'\)/, 'handleReviewKeydown must ignore keys when assistant panel is open and focus dropped outside #tab-pemeriksaan');
+
+  // Important #5: Single consolidated Escape handler (modals first, then assistant panel)
+  const escapeMatches = appJs.match(/e\.key\s*===\s*'Escape'/g) || [];
+  assert.equal(escapeMatches.length, 1, `Expected 1 consolidated Escape handler, found ${escapeMatches.length}`);
+
+  // Important #6: .chat-action-btn and .chat-chip must meet >= 44px touch target
+  assert.match(css, /\.chat-action-btn\s*\{[^}]*min-height:\s*44px;/, '.chat-action-btn must meet 44px minimum touch target');
+  assert.match(css, /\.chat-chip\s*\{[^}]*min-height:\s*44px;/, '.chat-chip must meet 44px minimum touch target');
+
+  // Important #7: Compact mobile header below 480px so brand title is never crushed
+  assert.match(css, /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*?#mobile-net-text\s*\{\s*display:\s*none;/, 'Must hide #mobile-net-text on <= 480px screens so SIKOREKSI title stays intact');
 });

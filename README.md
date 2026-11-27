@@ -8,7 +8,7 @@
 
 ## Ringkasan Keunggulan
 
-- **100% Vanilla JavaScript & Zero Dependency**: Tidak memakai CDN, framework, library pihak ketiga, maupun server backend. Dapat dibuka langsung lewat `file://` maupun diinstal sebagai **PWA offline** (`sw.js`, cache `sikoreksi-v3.3`).
+- **100% Vanilla JavaScript & Zero Dependency**: Tidak memakai CDN, framework, library pihak ketiga, maupun server backend. Dapat dibuka langsung lewat `file://` maupun diinstal sebagai **PWA offline** (`sw.js`, cache `sikoreksi-v3.4`).
 - **Mesin OMR Pro (Homography 3×3, Auto-Rotasi & Multi-Tanda)**:
   - Membaca **bulatan terhitamkan (`●`)**, **tanda silang (`×`)**, dan **tanda checklist (`✓`)** pada pilihan **Lingkaran (`○`)** maupun **Kotak (`[ ]`)**, dengan kompensasi pencahayaan/bayangan lokal.
   - **Transformasi Homography Perspektif 3×3** & penanda pojok kiri-atas (*TL fiducial*) asimetris (`24×24` vs `18×18`) untuk menangani foto miring/trapezoid dan **Auto-Rotasi otomatis (`0° / 90° / 180° / 270°`)**.
@@ -41,6 +41,9 @@
   - Ekspor/impor **1 paket ujian `.json`** (mode **Template Kunci/LJK tanpa data siswa** maupun **Lengkap dengan lembar siswa**) secara aditif tanpa menimpa ujian lain.
   - **Penghemat Memori Foto (*Storage Saver*)** untuk menghapus lampiran foto/PDF hanya pada lembar yang **sudah terverifikasi** — membebaskan penyimpanan IndexedDB tanpa kehilangan nilai, jawaban, maupun analisis.
   - **Mode Gelap (*Dark Mode*)** persisten (termasuk grafik Canvas 2D adaptif) dengan penjaga pratinjau & cetak `@media print` tetap kertas putih bersih.
+- **Asisten Lokal AI/FAQ Guru (100% Offline Tanpa API Key)**:
+  - Tombol **Tanya Asisten** di sudut kanan bawah (desktop) / ikon asisten di header atas & Sidebar (mobile) membuka ruang obrolan lokal tanpa internet dan tanpa API key (`js/assistant.js`).
+  - Memahami pertanyaan bahasa Indonesia sehari-hari dengan normalisasi sinonim, toleransi salah ketik (*fuzzy typo*), **30 topik panduan & troubleshooting SIKOREKSI**, saran pertanyaan otomatis sesuai tab aktif, tombol aksi buka tab langsung, serta **8 kueri sadar konteks ujian aktif** (status progres, jumlah belum diverifikasi, daftar remedial spesifik TP, siswa belum mengumpulkan, rata-rata kelas, butir sulit/revisi, ketuntasan TP/KD, dan pemakaian memori foto).
 - **Privasi Penuh di Perangkat**: Seluruh data disimpan di **IndexedDB** (dengan *fallback* `localStorage`), mendukung **Backup & Restore `.json`** penuh dengan migrasi otomatis cadangan **v1 / v2 → v3**.
 
 ---
@@ -159,7 +162,14 @@ Dirancang nyaman untuk sesi koreksi malam hari dengan kontras tinggi di seluruh 
 
 ---
 
-### 17. Antarmuka Responsif Mobile-First
+### 17. Asisten Lokal AI/FAQ Guru (100% Offline Tanpa API Key)
+Guru dapat bertanya langsung seperti berbicara dengan AI untuk mencari panduan penggunaan seluruh fitur SIKOREKSI maupun mengecek kondisi ujian aktif (*status progres, siswa remedial & TP lemah, siswa belum mengumpulkan, rata-rata kelas, soal perlu revisi, hingga memori foto*) lengkap dengan saran cepat per tab dan tombol navigasi langsung — seluruhnya diproses lokal di browser tanpa API key.
+
+![Asisten Lokal AI FAQ SIKOREKSI Tanpa API Key](docs/screenshots/19-asisten-lokal.png)
+
+---
+
+### 18. Antarmuka Responsif Mobile-First
 Dirancang nyaman dipakai langsung di ponsel guru dengan header ringkas (`Lokal Siap`), tombol ganti tema cepat, tombol sentuh minimal `44px`, kartu nilai khusus layar kecil, dan bilah navigasi bawah 5 menu cepat (*Beranda*, *Kunci*, *Scan*, *Periksa*, *Menu*).
 
 <table>
@@ -197,7 +207,7 @@ python -m http.server 8080
 npx serve -l 8080 .
 ```
 
-Lalu buka `http://localhost:8080` di browser. Service Worker (`sw.js`, cache `sikoreksi-v3.3`) akan otomatis menyimpan seluruh aset lokal agar aplikasi tetap terbuka meski perangkat tanpa internet.
+Lalu buka `http://localhost:8080` di browser. Service Worker (`sw.js`, cache `sikoreksi-v3.4`) akan otomatis menyimpan seluruh aset lokal agar aplikasi tetap terbuka meski perangkat tanpa internet.
 
 > **Tips Mencoba Cepat:** Klik tombol **Muat Data Simulasi** di halaman Dashboard untuk langsung memuat 2 Roster kelas (`XI MIPA 2` & `X Fase E`) dan 2 ujian contoh — **Biologi (5 siswa terverifikasi lengkap dengan tag TP/KD + 1 siswa belum mengumpulkan)** dan **IPA Terpadu — Draf AKM 6 Tipe Soal (ID Biner + Multi-Paket A/B + TP/KD, belum dipindai, dapat diedit ulang & dicetak batch)**.
 
@@ -222,12 +232,12 @@ Lalu buka `http://localhost:8080` di browser. Service Worker (`sw.js`, cache `si
 sikoreksi/
 ├── index.html                  # Halaman utama SPA 9 tab + sub-tab Roster + modal kalibrasi & input manual
 ├── manifest.webmanifest        # Manifest PWA (installable mobile & desktop)
-├── sw.js                       # Service Worker offline cache-first (sikoreksi-v3.3)
-├── README.md                   # Dokumentasi & galeri 18 screenshot fitur
+├── sw.js                       # Service Worker offline cache-first (sikoreksi-v3.4)
+├── README.md                   # Dokumentasi & galeri 19 screenshot fitur
 ├── assets/
 │   └── icon.svg                # Ikon vektor aplikasi SIKOREKSI
 ├── css/
-│   └── styles.css              # Design system mobile-first + Dark Mode + print stylesheet A4
+│   └── styles.css              # Design system mobile-first + Dark Mode + Chat Asisten + print A4
 ├── js/
 │   ├── icons.js                # Pustaka ikon SVG inline tanpa CDN
 │   ├── scoring.js              # Mesin skor 6 tipe soal, multi-paket A/B, psikometri (D, pengecoh, TP/KD) & validasi
@@ -236,8 +246,9 @@ sikoreksi/
 │   ├── reports.js              # Generator Template & Batch LJK SVG, laporan A4, CSV (;/,) & clipboard e-Rapor
 │   ├── xlsx.js                 # Generator buku kerja Excel .xlsx 3-sheet murni JS (ZIP Store + CRC32 + OOXML)
 │   ├── store.js                # IndexedDB/localStorage, skema v3, Roster, Storage Saver, paket MGMP & migrasi v1/v2→v3
+│   ├── assistant.js            # Asisten lokal AI/FAQ 30 topik + NLP sinonim/typo Indonesia + 8 kueri konteks ujian aktif
 │   ├── chart.js                # Grafik batang distribusi nilai Canvas 2D murni (adaptif Light/Dark Mode)
-│   └── app.js                  # Orkestrator UI, Fast Review, Roster, Multi-Paket A/B, Kamera Auto-Capture & Dark Mode
+│   └── app.js                  # Orkestrator UI, Asisten Lokal, Fast Review, Roster, Paket A/B, Kamera & Dark Mode
 ├── tests/
 │   ├── scoring.test.mjs        # Uji unit 6 tipe soal, multi-paket A/B, daya pembeda, pengecoh, TP/KD & validasi
 │   ├── omr.test.mjs            # Uji unit Homography 3×3, auto-rotasi, strip biner/bubble2, silang/centang/bulatan
@@ -245,20 +256,21 @@ sikoreksi/
 │   ├── reports.test.mjs        # Uji unit SVG LJK, batch, laporan psikometri, CSV (; / ,), clipboard e-Rapor & XSS
 │   ├── xlsx.test.mjs           # Uji unit ZIP/CRC32/OOXML .xlsx 3-sheet (diverifikasi Python zipfile + ElementTree)
 │   ├── store.test.mjs          # Uji unit skema v3, Roster, Storage Saver, paket MGMP & migrasi v1/v2→v3
-│   └── offline-audit.test.mjs  # Audit zero-CDN, file://, SW v3.3, Fast Review, Dark Mode & aksesibilitas
+│   ├── assistant.test.mjs      # Uji unit mesin NLP/FAQ lokal, toleransi typo, 8 kueri konteks ujian & fallback aman
+│   └── offline-audit.test.mjs  # Audit zero-CDN, file://, SW v3.4, Fast Review, Dark Mode, Asisten & aksesibilitas
 └── docs/
-    ├── screenshots/            # 18 screenshot fitur (desktop, Dark Mode & mobile)
-    └── superpowers/            # Spesifikasi desain & rencana implementasi v1, v2, & v3 Fase 1–3
+    ├── screenshots/            # 19 screenshot fitur (desktop, Dark Mode, Asisten Lokal & mobile)
+    └── superpowers/            # Spesifikasi desain & rencana implementasi v1, v2, v3 Fase 1–3 & Asisten Lokal
 ```
 
 ---
 
 ## Pengujian Otomatis
 
-Seluruh logika inti (OMR Homography 3×3 & Auto-ID, penilaian 6 tipe soal & Multi-Paket A/B, psikometri & ketuntasan TP/KD, ekstraksi PDF, laporan/batch LJK/CSV/clipboard e-Rapor, workbook Excel `.xlsx`, Storage Saver, paket MGMP, migrasi penyimpanan, dan audit 100% offline/Dark Mode) diuji dengan runner bawaan Node.js tanpa library pengujian eksternal:
+Seluruh logika inti (OMR Homography 3×3 & Auto-ID, penilaian 6 tipe soal & Multi-Paket A/B, psikometri & ketuntasan TP/KD, ekstraksi PDF, laporan/batch LJK/CSV/clipboard e-Rapor, workbook Excel `.xlsx`, Storage Saver, paket MGMP, Asisten Lokal AI/FAQ, migrasi penyimpanan, dan audit 100% offline/Dark Mode) diuji dengan runner bawaan Node.js tanpa library pengujian eksternal:
 
 ```bash
 node --test tests/*.test.mjs
 ```
 
-Cakupan pengujian saat ini: **74 tes otomatis** di 7 berkas suite (`scoring`, `omr`, `pdf-extract`, `reports`, `xlsx`, `store`, dan `offline-audit`).
+Cakupan pengujian saat ini: **81 tes otomatis** di 8 berkas suite (`scoring`, `omr`, `pdf-extract`, `reports`, `xlsx`, `store`, `assistant`, dan `offline-audit`).

@@ -2,7 +2,7 @@
   'use strict';
 
   const NS = global.SIKOREKSI || {};
-  const { icons, scoring, omr, pdfExtract, reports, xlsx, store, chart } = NS;
+  const { icons, scoring, omr, pdfExtract, reports, xlsx, store, chart, assistant } = NS;
   const THEME_STORAGE_KEY = 'SIKOREKSI_THEME';
 
   let appState = store.createDefaultState();
@@ -36,6 +36,8 @@
   let activePdfBlobUrl = null;
   let debounceSaveTimer = null;
   let liveLjkTimer = null;
+  let assistantInitialized = false;
+  let assistantTypingTimer = null;
 
   let calState = {
     sheetId: null,
@@ -445,6 +447,7 @@
     if (tabId === 'analisis-soal') renderItemAnalysis();
     if (tabId === 'laporan') preparePrintReport(appState.currentReportType || 'daftar-nilai');
     if (tabId === 'pengaturan') updateStorageStatusUI();
+    refreshAssistantSuggestions();
   }
 
   // ==========================================
@@ -2416,6 +2419,13 @@
     if (!workspace || workspace.classList.contains('hidden')) return;
 
     const t = e.target;
+    if (t && t.closest && t.closest('#assistant-panel')) return;
+    const assPanel = $('assistant-panel');
+    if (assPanel && !assPanel.classList.contains('hidden')) {
+      if (!t || t === document.body || t === document.documentElement || (t.closest && !t.closest('#tab-pemeriksaan'))) {
+        return;
+      }
+    }
     const isTypingTarget = Boolean(t && (
       t.tagName === 'INPUT' ||
       t.tagName === 'TEXTAREA' ||
@@ -3813,6 +3823,15 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (isAnyModalOpen()) {
+          closeAllModals();
+          return;
+        }
+        const assPanel = $('assistant-panel');
+        if (assPanel && !assPanel.classList.contains('hidden')) {
+          closeAssistantPanel();
+          return;
+        }
         closeAllModals();
         return;
       }
@@ -4714,8 +4733,251 @@
     $('restore-json-input').addEventListener('change', restoreDataJSON);
     $('btn-reset-all').addEventListener('click', confirmResetAllData);
 
+    // Local Offline AI / FAQ Assistant bindings
+    const fabBtn = $('btn-assistant-fab');
+    const sideAssBtn = $('btn-assistant-sidebar');
+    const mobAssBtn = $('btn-assistant-mobile');
+    const closeAssBtn = $('btn-assistant-close');
+    const resetAssBtn = $('btn-assistant-reset');
+    const assForm = $('assistant-form');
+    const assMsgs = $('assistant-messages');
+    const assChips = $('assistant-quick-chips');
+
+    if (fabBtn) fabBtn.addEventListener('click', toggleAssistantPanel);
+    if (sideAssBtn) sideAssBtn.addEventListener('click', toggleAssistantPanel);
+    if (mobAssBtn) mobAssBtn.addEventListener('click', toggleAssistantPanel);
+    if (closeAssBtn) closeAssBtn.addEventListener('click', closeAssistantPanel);
+    if (resetAssBtn) resetAssBtn.addEventListener('click', resetAssistantConversation);
+    if (assForm) {
+      assForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const input = $('assistant-input');
+        if (!input) return;
+        handleAssistantSubmit(input.value);
+      });
+    }
+    const handleAssistantDelegatedClick = (e) => {
+      const askBtn = e.target.closest('[data-assistant-ask]');
+      if (askBtn) {
+        handleAssistantSubmit(askBtn.dataset.assistantAsk || '');
+        return;
+      }
+      const actBtn = e.target.closest('[data-assistant-action]');
+      if (actBtn) {
+        executeAssistantAction(actBtn.dataset.assistantAction || '', actBtn.dataset.assistantTarget || '');
+      }
+    };
+    if (assMsgs) assMsgs.addEventListener('click', handleAssistantDelegatedClick);
+    if (assChips) assChips.addEventListener('click', handleAssistantDelegatedClick);
+
     window.addEventListener('online', updateNetworkStatusUI);
     window.addEventListener('offline', updateNetworkStatusUI);
+  }
+
+  // ==========================================
+  // 10. LOCAL OFFLINE AI / FAQ ASSISTANT UI
+  // ==========================================
+  function buildAssistantContext() {
+    const exam = currentExam();
+    const roster = exam && exam.rosterId ? getRosterById(exam.rosterId) : null;
+    const attachmentStats = store && typeof store.computeAttachmentStats === 'function'
+      ? store.computeAttachmentStats(appState)
+      : null;
+    return {
+      activeTab,
+      state: appState,
+      exam,
+      roster,
+      attachmentStats
+    };
+  }
+
+  function renderAssistantReplyHtml(reply) {
+    const r = reply || {};
+    const catHtml = r.category
+      ? `<span class="chat-cat-badge">${reports.escapeHtml(r.category)}</span>`
+      : '';
+    const titleHtml = r.title
+      ? `<h3 class="chat-bot-title">${reports.escapeHtml(r.title)}</h3>`
+      : '';
+    const summaryHtml = r.summary
+      ? `<p class="chat-bot-summary">${reports.escapeHtml(r.summary)}</p>`
+      : '';
+    const stepsHtml = Array.isArray(r.steps) && r.steps.length > 0
+      ? `<ol class="chat-steps">${r.steps.map(st => `<li>${reports.escapeHtml(st)}</li>`).join('')}</ol>`
+      : '';
+    const tipHtml = r.tip
+      ? `<div class="chat-tip"><strong>Tips:</strong> ${reports.escapeHtml(r.tip)}</div>`
+      : '';
+    const actionsHtml = Array.isArray(r.actions) && r.actions.length > 0
+      ? `<div class="chat-actions">${r.actions.map(act => `
+          <button type="button" class="chat-action-btn" data-assistant-action="${reports.escapeHtml(act.actionType || '')}" data-assistant-target="${reports.escapeHtml(act.target || '')}">
+            ${reports.escapeHtml(act.label || '')}
+          </button>
+        `).join('')}</div>`
+      : '';
+    const followUpsHtml = Array.isArray(r.followUps) && r.followUps.length > 0
+      ? `<div class="chat-followups">${r.followUps.map(q => `
+          <button type="button" class="chat-chip" data-assistant-ask="${reports.escapeHtml(q)}">${reports.escapeHtml(q)}</button>
+        `).join('')}</div>`
+      : '';
+    return `<div class="chat-msg-bot">${catHtml}${titleHtml}${summaryHtml}${stepsHtml}${tipHtml}${actionsHtml}${followUpsHtml}</div>`;
+  }
+
+  function scrollAssistantToBottom() {
+    const host = $('assistant-messages');
+    if (host) host.scrollTop = host.scrollHeight;
+  }
+
+  function appendAssistantUserMessage(text) {
+    const host = $('assistant-messages');
+    if (!host) return;
+    const row = document.createElement('div');
+    row.className = 'chat-row chat-row-user';
+    row.innerHTML = `<div class="chat-msg-user">${reports.escapeHtml(text)}</div>`;
+    host.appendChild(row);
+    scrollAssistantToBottom();
+  }
+
+  function appendAssistantBotMessage(reply) {
+    const host = $('assistant-messages');
+    if (!host) return;
+    const row = document.createElement('div');
+    row.className = 'chat-row chat-row-bot';
+    row.innerHTML = renderAssistantReplyHtml(reply);
+    host.appendChild(row);
+    scrollAssistantToBottom();
+  }
+
+  function refreshAssistantSuggestions() {
+    const host = $('assistant-quick-chips');
+    if (!host || !assistant || typeof assistant.getSuggestedQuestions !== 'function') return;
+    const hadFocusInside = Boolean(document.activeElement && host.contains(document.activeElement));
+    const list = assistant.getSuggestedQuestions(activeTab, buildAssistantContext());
+    host.innerHTML = list.map(q =>
+      `<button type="button" class="chat-chip" data-assistant-ask="${reports.escapeHtml(q)}">${reports.escapeHtml(q)}</button>`
+    ).join('');
+    if (hadFocusInside) {
+      const input = $('assistant-input');
+      if (input) input.focus({ preventScroll: true });
+    }
+  }
+
+  function resetAssistantConversation() {
+    if (assistantTypingTimer) {
+      clearTimeout(assistantTypingTimer);
+      assistantTypingTimer = null;
+    }
+    const host = $('assistant-messages');
+    if (!host || !assistant) return;
+    host.innerHTML = '';
+    appendAssistantBotMessage(assistant.getWelcomeMessage(activeTab, buildAssistantContext()));
+    assistantInitialized = true;
+    refreshAssistantSuggestions();
+  }
+
+  function openAssistantPanel() {
+    const panel = $('assistant-panel');
+    if (!panel || !assistant) return;
+    closeMobileDrawer();
+    if (!assistantInitialized) {
+      resetAssistantConversation();
+    } else {
+      refreshAssistantSuggestions();
+    }
+    panel.classList.remove('hidden');
+    const fab = $('btn-assistant-fab');
+    if (fab) fab.setAttribute('aria-expanded', 'true');
+    const input = $('assistant-input');
+    if (input) setTimeout(() => input.focus(), 60);
+    scrollAssistantToBottom();
+  }
+
+  function closeAssistantPanel() {
+    if (assistantTypingTimer) {
+      clearTimeout(assistantTypingTimer);
+      assistantTypingTimer = null;
+    }
+    const host = $('assistant-messages');
+    if (host) {
+      host.querySelectorAll('[data-assistant-typing="1"]').forEach(el => el.remove());
+    }
+    const panel = $('assistant-panel');
+    if (panel) panel.classList.add('hidden');
+    const fab = $('btn-assistant-fab');
+    if (fab) fab.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleAssistantPanel() {
+    const panel = $('assistant-panel');
+    if (!panel) return;
+    if (panel.classList.contains('hidden')) openAssistantPanel();
+    else closeAssistantPanel();
+  }
+
+  function handleAssistantSubmit(rawText) {
+    if (!assistant) return;
+    const text = String(rawText == null ? '' : rawText).trim().slice(0, 240);
+    if (!text) return;
+    const input = $('assistant-input');
+    if (input) input.value = '';
+
+    if (!assistantInitialized) {
+      resetAssistantConversation();
+    }
+    if (assistantTypingTimer) {
+      clearTimeout(assistantTypingTimer);
+      assistantTypingTimer = null;
+    }
+    const host = $('assistant-messages');
+    if (host) {
+      host.querySelectorAll('[data-assistant-typing="1"]').forEach(el => el.remove());
+    }
+
+    appendAssistantUserMessage(text);
+    const reply = assistant.answerQuestion(text, buildAssistantContext());
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (reducedMotion || !host) {
+      appendAssistantBotMessage(reply);
+      refreshAssistantSuggestions();
+      return;
+    }
+
+    const typingRow = document.createElement('div');
+    typingRow.className = 'chat-row chat-row-bot';
+    typingRow.setAttribute('data-assistant-typing', '1');
+    typingRow.innerHTML = '<div class="chat-typing" aria-label="Asisten sedang menyusun jawaban"><span class="chat-typing-dot"></span><span class="chat-typing-dot"></span><span class="chat-typing-dot"></span></div>';
+    host.appendChild(typingRow);
+    scrollAssistantToBottom();
+
+    assistantTypingTimer = setTimeout(() => {
+      assistantTypingTimer = null;
+      typingRow.remove();
+      appendAssistantBotMessage(reply);
+      refreshAssistantSuggestions();
+    }, 200);
+  }
+
+  function executeAssistantAction(actionType, target) {
+    if (actionType === 'switch-tab' && target) {
+      switchTab(target);
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        closeAssistantPanel();
+      }
+      return;
+    }
+    if (actionType === 'open-sample') {
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        closeAssistantPanel();
+      }
+      const btn = $('btn-load-sample');
+      if (btn) btn.click();
+      return;
+    }
+    if (actionType === 'toggle-theme') {
+      toggleTheme();
+    }
   }
 
   async function boot() {
