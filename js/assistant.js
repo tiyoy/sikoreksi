@@ -809,7 +809,7 @@
       category: 'Offline & Privasi',
       tab: 'pengaturan',
       title: 'Kerja 100% Offline Tanpa API Key, Privasi & Backup/Restore JSON',
-      summary: 'SIKOREKSI berjalan sepenuhnya di perangkat Anda tanpa server, tanpa akun, dan tanpa API key — termasuk mesin OMR, Excel .xlsx, dan Asisten Lokal ini — dilengkapi Backup/Restore .json lintas versi v1, v2, dan v3.',
+      summary: 'SIKOREKSI berjalan sepenuhnya di perangkat Anda tanpa server, tanpa akun, dan tanpa API key — termasuk mesin OMR, Excel .xlsx, dan Asisten AI ini — dilengkapi Backup/Restore .json lintas versi v1, v2, dan v3.',
       keywords: ['offline', 'apikey', 'backup', 'restore', 'json', 'pwa', 'pindah', 'aman', 'lokal', 'file'],
       phrases: ['tanpa api key', 'tanpa internet', 'backup restore', 'pindah perangkat', 'privasi data'],
       steps: [
@@ -936,13 +936,13 @@
       : null;
 
     const summary = examName
-      ? `Halo Bapak/Ibu Guru! Saya Asisten Lokal SIKOREKSI yang bekerja 100% offline tanpa API key. Ujian aktif saat ini: ${examName}. Silakan ketik pertanyaan panduan atau cek status ujian Anda.`
-      : 'Halo Bapak/Ibu Guru! Saya Asisten Lokal SIKOREKSI (100% offline tanpa API key). Tanyakan apa saja tentang cara pakai LJK, OMR, 6 tipe soal, Analisis Psikometri, Excel/e-Rapor, atau status ujian Anda.';
+      ? `Halo Bapak/Ibu Guru! Saya Asisten AI SIKOREKSI. Ujian aktif saat ini: ${examName}. Silakan tanyakan panduan penggunaan fitur atau cek status ujian Anda.`
+      : 'Halo Bapak/Ibu Guru! Saya Asisten AI SIKOREKSI. Tanyakan apa saja tentang cara pakai LJK, OMR, 6 tipe soal, Analisis Psikometri, Excel/e-Rapor, atau status ujian Anda.';
 
     return {
       kind: 'greeting',
       topicId: null,
-      category: 'Asisten Lokal Offline',
+      category: 'Asisten AI',
       title: 'Siap Membantu Pemeriksaan Anda',
       summary,
       steps: [],
@@ -1477,7 +1477,7 @@
       return {
         kind: 'greeting',
         topicId: null,
-        category: 'Asisten Lokal Offline',
+        category: 'Asisten AI',
         title: 'Sama-sama, Bapak/Ibu Guru!',
         summary: 'Senang dapat membantu. Jika masih ada kendala seputar LJK, OMR, analisis butir, atau ekspor e-Rapor, silakan tanyakan kapan saja.',
         steps: [],
@@ -1491,14 +1491,14 @@
       return {
         kind: 'greeting',
         topicId: null,
-        category: 'Tentang Asisten Lokal',
-        title: 'Saya Asisten Lokal SIKOREKSI (Tanpa API Key)',
-        summary: 'Saya adalah asisten tanya-jawab lokal bawaan di dalam aplikasi SIKOREKSI yang bekerja 100% offline di browser Anda tanpa internet dan tanpa API key. Saya dapat memandu seluruh fitur aplikasi sekaligus mengecek ringkasan ujian aktif Anda.',
+        category: 'Tentang Asisten AI',
+        title: 'Saya Asisten AI SIKOREKSI',
+        summary: 'Saya adalah asisten AI bawaan di dalam SIKOREKSI yang siap membantu panduan seluruh fitur aplikasi sekaligus mengecek ringkasan, ketuntasan, dan remedial ujian aktif Anda secara instan.',
         steps: [
           'Tanya panduan fitur (contoh: "cara cetak LJK batch 2 paket" atau "cara kalibrasi OMR").',
           'Tanya status data ujian aktif (contoh: "siapa siswa remedial sekarang?" atau "berapa lembar belum diverifikasi?").'
         ],
-        tip: 'Semua pertanyaan Anda diproses lokal di perangkat — tidak ada teks atau data siswa yang dikirim keluar.',
+        tip: 'Privasi kelas terjaga — seluruh data siswa dan percakapan Anda tetap aman di dalam aplikasi.',
         actions: [],
         followUps: getSuggestedQuestions(activeTab, context).slice(0, 3),
         confidence: 1
@@ -1544,8 +1544,8 @@
       kind: 'fallback',
       topicId: null,
       category: 'Topik Belum Ditemukan',
-      title: 'Maaf, pertanyaan itu belum ada di panduan lokal SIKOREKSI',
-      summary: 'Saya adalah asisten offline khusus fitur SIKOREKSI (LJK, OMR, 6 tipe soal, Roster, Paket A/B, Analisis Psikometri/TP-KD, Excel/e-Rapor, MGMP, dan Pengaturan). Coba ketik kata kunci fitur atau klik salah satu topik berikut:',
+      title: 'Maaf, saya khusus membantu seputar aplikasi SIKOREKSI',
+      summary: 'Saat ini saya fokus membantu panduan fitur SIKOREKSI (LJK, OMR, 6 tipe soal, Roster, Paket A/B, Analisis Psikometri/TP-KD, Excel/e-Rapor, MGMP, dan Pengaturan). Coba ketik kata kunci fitur atau pilih salah satu topik berikut:',
       steps: [
         'Contoh pertanyaan panduan: "cara cetak LJK 2 paket", "cara kalibrasi OMR", "cara salin nilai ke e-Rapor".',
         'Contoh cek data ujian aktif: "status ujian saya sekarang", "siapa siswa remedial sekarang?", "berapa lembar belum diverifikasi?".'
