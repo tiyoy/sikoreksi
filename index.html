@@ -101,6 +101,7 @@
           <span data-icon="wifi" data-icon-class="icon-sm"></span>
           <span id="mobile-net-text">Lokal Siap</span>
         </span>
+        <button type="button" id="btn-theme-toggle-mobile" class="icon-btn" aria-label="Ganti mode terang atau gelap" title="Mode Gelap / Terang" data-icon="moon"></button>
         <button type="button" id="mobile-menu-btn" class="icon-btn" aria-label="Buka menu navigasi" aria-expanded="false" data-icon="menu" data-icon-class="icon-lg"></button>
       </div>
     </header>
@@ -150,6 +151,10 @@
       </nav>
 
       <div class="sidebar-footer">
+        <button type="button" id="btn-theme-toggle-sidebar" class="sidebar-theme-btn" aria-label="Ganti mode terang atau gelap">
+          <span data-icon="moon" data-icon-class="icon-sm"></span>
+          <span>Mode Gelap</span>
+        </button>
         <div class="sidebar-status-row">
           <span>Penyimpanan Lokal:</span>
           <span class="status-dot-label">
@@ -284,7 +289,7 @@
         <!-- Missing Roster Students Summary (Dashboard) -->
         <div id="dash-missing-box" class="missing-roster-box hidden">
           <div class="missing-roster-head">
-            <h3 class="sub-title" style="color: var(--amber-900); margin: 0;">
+            <h3 class="sub-title ink-amber" style="margin: 0;">
               <span data-icon="users" style="color: var(--amber-600);"></span>
               Siswa Belum Mengumpulkan / Belum Dipindai (<span id="dash-missing-count" class="tabular">0</span>)
             </h3>
@@ -314,9 +319,15 @@
               <h2 class="section-title"><span data-icon="school"></span> 1. Daftar Ujian &amp; Draf</h2>
               <p class="section-subtitle">Kelola beberapa draf ujian sekaligus. Draf yang belum dipindai dapat diedit ulang kapan saja dari halaman detail.</p>
             </div>
-            <button type="button" id="btn-new-draft" class="btn btn-primary">
-              <span data-icon="plus"></span> Buat Draf Ujian Baru
-            </button>
+            <div class="btn-row">
+              <label id="btn-import-exam-pkg" class="btn btn-secondary" for="import-exam-pkg-input">
+                <span data-icon="upload"></span> Impor Ujian (.JSON)
+              </label>
+              <input type="file" id="import-exam-pkg-input" accept=".json,application/json" class="sr-only" />
+              <button type="button" id="btn-new-draft" class="btn btn-primary">
+                <span data-icon="plus"></span> Buat Draf Ujian Baru
+              </button>
+            </div>
           </div>
           <div id="exam-drafts-grid" class="draft-list-grid"></div>
         </div>
@@ -416,6 +427,12 @@
                 <button type="button" id="btn-detail-print-ljk" class="btn btn-secondary">
                   <span data-icon="print"></span> Cetak LJK
                 </button>
+                <button type="button" id="btn-detail-export-template" class="btn btn-secondary" title="Ekspor identitas & kunci soal saja untuk berbagi ke rekan guru MGMP">
+                  <span data-icon="share"></span> Ekspor Template MGMP
+                </button>
+                <button type="button" id="btn-detail-export-full" class="btn btn-secondary" title="Ekspor 1 ujian lengkap beserta lembar & nilai siswa">
+                  <span data-icon="download"></span> Ekspor + Nilai
+                </button>
               </div>
             </div>
 
@@ -443,7 +460,7 @@
                   <tbody id="detail-types-tbody"></tbody>
                 </table>
               </div>
-              <p id="detail-total-summary" class="section-subtitle tabular" style="margin-top: 10px; font-weight: 700; color: var(--navy-900);"></p>
+              <p id="detail-total-summary" class="section-subtitle tabular ink-navy" style="margin-top: 10px; font-weight: 700;"></p>
             </div>
           </div>
 
@@ -685,7 +702,7 @@
               <!-- Multi-Packet A/B Switcher (visible when packetMode=ab) -->
               <div id="packet-editor-bar" class="packet-editor-bar hidden">
                 <div>
-                  <strong style="color: var(--navy-900); font-size: 0.88rem;">Mode 2 Paket Soal (A &amp; B)</strong>
+                  <strong class="ink-navy" style="font-size: 0.88rem;">Mode 2 Paket Soal (A &amp; B)</strong>
                   <p class="section-subtitle" style="margin: 2px 0 0; font-size: 0.78rem;">Susunan jumlah soal &amp; bobot disinkronkan otomatis; atur kunci/rubrik berbeda untuk Paket A dan Paket B.</p>
                 </div>
                 <div class="packet-switch-group">
@@ -722,7 +739,7 @@
               <datalist id="tp-tag-datalist"></datalist>
               <div id="tp-range-bar" class="tp-range-bar">
                 <div class="tp-range-head">
-                  <strong style="font-size: 0.82rem; color: var(--navy-900);">Tetapkan Tag TP/KD Cepat (<span id="tp-range-active-type">PG</span>)</strong>
+                  <strong class="ink-navy" style="font-size: 0.82rem;">Tetapkan Tag TP/KD Cepat (<span id="tp-range-active-type">PG</span>)</strong>
                   <span class="section-subtitle" style="margin: 0; font-size: 0.74rem;">Opsional — dipakai untuk rekap ketuntasan &amp; remedial spesifik TP/KD</span>
                 </div>
                 <div class="tp-range-controls">
@@ -1163,9 +1180,12 @@
 
         <div id="review-empty-state" class="card empty-state">
           <div class="empty-icon" data-icon="fileText" data-icon-class="icon-lg"></div>
-          <h3 class="sub-title" style="justify-content: center;">Belum Ada Lembar Jawaban Dipilih</h3>
-          <p class="section-subtitle" style="max-width: 440px; margin: 6px auto 16px;">Unggah dan proses lembar jawaban siswa di menu <strong>Scan Jawaban Siswa</strong>, atau muat data simulasi di Dashboard.</p>
-          <button type="button" id="btn-empty-to-scan" class="btn btn-primary"><span data-icon="camera"></span> Buka Scan Jawaban</button>
+          <h3 id="review-empty-title" class="sub-title" style="justify-content: center;">Belum Ada Lembar Jawaban Dipilih</h3>
+          <p id="review-empty-desc" class="section-subtitle" style="max-width: 440px; margin: 6px auto 16px;">Unggah dan proses lembar jawaban siswa di menu <strong>Scan Jawaban Siswa</strong>, atau muat data simulasi di Dashboard.</p>
+          <div class="btn-row" style="justify-content: center;">
+            <button type="button" id="btn-disable-unverified-filter" class="btn btn-secondary hidden">Tampilkan Semua Lembar</button>
+            <button type="button" id="btn-empty-to-scan" class="btn btn-primary"><span data-icon="camera"></span> Buka Scan Jawaban</button>
+          </div>
         </div>
       </section>
 
@@ -1193,9 +1213,24 @@
             </div>
           </div>
 
+          <div class="clipboard-export-bar">
+            <div class="btn-row">
+              <button type="button" id="btn-copy-grades-only" class="btn btn-primary btn-sm">
+                <span data-icon="copy" data-icon-class="icon-sm"></span> Salin Kolom Nilai (e-Rapor)
+              </button>
+              <button type="button" id="btn-copy-grades-tsv" class="btn btn-navy btn-sm">
+                <span data-icon="table" data-icon-class="icon-sm"></span> Salin Tabel (Excel / Sheets)
+              </button>
+            </div>
+            <label class="checkbox-row" style="min-height: 44px;">
+              <input type="checkbox" id="cfg-clipboard-decimal-comma" checked />
+              <span>Desimal koma Indonesia (85,0)</span>
+            </label>
+          </div>
+
           <div id="grades-missing-box" class="missing-roster-box hidden" style="margin-bottom: 14px;">
             <div class="missing-roster-head">
-              <strong style="color: var(--amber-900); font-size: 0.88rem;">
+              <strong class="ink-amber" style="font-size: 0.88rem;">
                 Belum Mengumpulkan / Belum Dipindai (<span id="grades-missing-count" class="tabular">0</span>)
               </strong>
               <span id="grades-missing-roster-name" class="badge badge-amber">Roster Kelas</span>
@@ -1268,7 +1303,7 @@
             <div class="highlight-card highlight-amber">
               <div>
                 <span class="badge badge-amber">Perlu Revisi (D &lt; 0,20)</span>
-                <div class="highlight-num" style="color: var(--amber-800);" id="analysis-revision-count">-</div>
+                <div class="highlight-num ink-amber-strong" id="analysis-revision-count">-</div>
                 <p class="section-subtitle" id="analysis-revision-desc">Butuh minimal 4 siswa terverifikasi</p>
               </div>
               <span class="upload-tile-icon" style="background: var(--amber-500); color: var(--navy-900);" data-icon="pen" data-icon-class="icon-lg"></span>
@@ -1277,7 +1312,7 @@
             <div class="highlight-card highlight-blue">
               <div>
                 <span class="badge badge-blue">TP / KD Terlemah</span>
-                <div class="highlight-num" style="color: var(--navy-900); font-size: 1.15rem;" id="analysis-weakest-tp">-</div>
+                <div class="highlight-num ink-navy" style="font-size: 1.15rem;" id="analysis-weakest-tp">-</div>
                 <p class="section-subtitle" id="analysis-weakest-tp-desc">Tambahkan tag TP/KD di editor kunci</p>
               </div>
               <span class="upload-tile-icon" style="background: var(--navy-800); color: #fff;" data-icon="clipboard" data-icon-class="icon-lg"></span>
@@ -1319,13 +1354,13 @@
 
           <div class="rec-grid">
             <div class="rec-card rec-remedial">
-              <h4 class="sub-title" style="color: var(--rose-900);"><span data-icon="book" style="color: var(--rose-600);"></span> Rekomendasi Program Remedial</h4>
+              <h4 class="sub-title ink-rose"><span data-icon="book" style="color: var(--rose-600);"></span> Rekomendasi Program Remedial</h4>
               <p class="section-subtitle">Siswa dengan nilai di bawah KKTP (<strong class="kktp-label">75</strong>) disarankan mengikuti pembelajaran ulang pada indikator soal tersulit.</p>
               <div id="remedial-list" class="chip-list"></div>
             </div>
 
             <div class="rec-card rec-enrichment">
-              <h4 class="sub-title" style="color: var(--emerald-900);"><span data-icon="rocket" style="color: var(--emerald-600);"></span> Rekomendasi Program Pengayaan</h4>
+              <h4 class="sub-title ink-emerald"><span data-icon="rocket" style="color: var(--emerald-600);"></span> Rekomendasi Program Pengayaan</h4>
               <p class="section-subtitle">Siswa yang telah mencapai/melampaui KKTP (<strong class="kktp-label">75</strong>) dapat diberikan soal HOTS atau proyek pendalaman.</p>
               <div id="enrichment-list" class="chip-list"></div>
             </div>
@@ -1366,11 +1401,35 @@
               <p>Bulatan/kotak ber-fiducial + Isian + Essay</p>
             </button>
 
-            <button type="button" id="btn-export-csv" class="report-action-card report-action-excel">
-              <span class="kpi-icon" style="background: var(--emerald-700); color: #fff;" data-icon="download"></span>
-              <h4 style="color: var(--emerald-900);">Ekspor Excel (CSV)</h4>
-              <p style="color: var(--emerald-800);">Unduh CSV 6 tipe soal kompatibel Microsoft Excel</p>
+            <button type="button" id="btn-export-xlsx" class="report-action-card report-action-excel">
+              <span class="kpi-icon" style="background: var(--emerald-700); color: #fff;" data-icon="spreadsheet"></span>
+              <h4 class="ink-emerald">Unduh Excel (.XLSX)</h4>
+              <p class="ink-emerald-strong">Workbook 3 sheet asli (Nilai, Analisis, TP/KD)</p>
             </button>
+
+            <button type="button" id="btn-export-csv" class="report-action-card report-action-excel">
+              <span class="kpi-icon" style="background: var(--navy-700); color: #fff;" data-icon="download"></span>
+              <h4>Ekspor CSV</h4>
+              <p>CSV 6 tipe soal (pemisah Indonesia ; atau ,)</p>
+            </button>
+          </div>
+
+          <div class="report-export-toolbar">
+            <div class="btn-row">
+              <label for="cfg-csv-delimiter" class="field-label" style="text-transform: none;">Pemisah CSV:</label>
+              <select id="cfg-csv-delimiter" class="field-select" style="width: auto; min-width: 210px;">
+                <option value=";">Titik Koma (;) — Excel Indonesia</option>
+                <option value=",">Koma (,) — Standar Internasional</option>
+              </select>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-report-copy-grades" class="btn btn-secondary btn-sm">
+                <span data-icon="copy" data-icon-class="icon-sm"></span> Salin Nilai (e-Rapor)
+              </button>
+              <button type="button" id="btn-report-copy-tsv" class="btn btn-secondary btn-sm">
+                <span data-icon="table" data-icon-class="icon-sm"></span> Salin Tabel (TSV)
+              </button>
+            </div>
           </div>
 
           <div id="report-ljk-controls" class="report-ljk-controls hidden">
@@ -1432,10 +1491,23 @@
                   <span id="set-storage-usage" class="badge badge-slate tabular">0 KB</span>
                 </li>
                 <li class="checklist-item">
+                  <span>Lampiran Foto Terverifikasi</span>
+                  <span id="set-attachment-usage" class="badge badge-slate tabular">0 foto (0 KB)</span>
+                </li>
+                <li class="checklist-item">
                   <span>Cache Offline (PWA)</span>
                   <span id="set-sw-status" class="badge badge-slate">Memeriksa...</span>
                 </li>
               </ul>
+              <div class="btn-row" style="margin-top: 12px;">
+                <button type="button" id="btn-prune-verified-attachments" class="btn btn-secondary btn-sm">
+                  <span data-icon="trash" data-icon-class="icon-sm"></span> Bersihkan Foto Lembar Terverifikasi
+                </button>
+                <button type="button" id="btn-theme-toggle-settings" class="btn btn-navy btn-sm">
+                  <span data-icon="moon" data-icon-class="icon-sm"></span> <span>Mode Gelap</span>
+                </button>
+              </div>
+              <p class="section-subtitle" style="margin-top: 6px; font-size: 0.76rem;">Membersihkan foto hanya menghapus lampiran gambar/PDF lembar yang sudah <strong>Terverifikasi</strong>; seluruh jawaban, skor, analisis, dan nilai resmi tetap tersimpan penuh.</p>
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 12px;">
@@ -1451,7 +1523,7 @@
 
               <div class="setting-box">
                 <h3 class="sub-title"><span data-icon="upload" style="color: var(--emerald-600);"></span> Pulihkan Data (Restore)</h3>
-                <p class="section-subtitle">Muat kembali berkas cadangan <code>.json</code> (mendukung format v1 maupun v2).</p>
+                <p class="section-subtitle">Muat kembali berkas cadangan <code>.json</code> (mendukung format v1, v2, maupun v3).</p>
                 <div>
                   <label class="btn btn-primary btn-sm" for="restore-json-input">
                     <span data-icon="upload" data-icon-class="icon-sm"></span> Pilih File Cadangan (.JSON)
@@ -1464,8 +1536,8 @@
 
           <div class="setting-danger">
             <div>
-              <h4 class="sub-title" style="color: var(--rose-900);">Reset &amp; Mulai Ujian Baru</h4>
-              <p class="section-subtitle" style="color: var(--rose-800);">Menghapus permanen seluruh data saat ini dari memori browser. Pastikan Anda sudah membuat cadangan terlebih dahulu.</p>
+              <h4 class="sub-title ink-rose">Reset &amp; Mulai Ujian Baru</h4>
+              <p class="section-subtitle ink-rose-strong">Menghapus permanen seluruh data saat ini dari memori browser. Pastikan Anda sudah membuat cadangan terlebih dahulu.</p>
             </div>
             <button type="button" id="btn-reset-all" class="btn btn-danger">
               <span data-icon="trash"></span> Hapus Semua Data
@@ -1508,6 +1580,7 @@
   <script defer src="./js/omr.js"></script>
   <script defer src="./js/pdf-extract.js"></script>
   <script defer src="./js/reports.js"></script>
+  <script defer src="./js/xlsx.js"></script>
   <script defer src="./js/store.js"></script>
   <script defer src="./js/chart.js"></script>
   <script defer src="./js/app.js"></script>

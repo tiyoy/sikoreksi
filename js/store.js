@@ -1096,6 +1096,118 @@
     };
   }
 
+  function computeAttachmentStats(state) {
+    const exams = state && Array.isArray(state.exams) ? state.exams : [];
+    let verifiedCount = 0;
+    let verifiedBytes = 0;
+    let unverifiedCount = 0;
+    let unverifiedBytes = 0;
+
+    exams.forEach(ex => {
+      if (!ex || !Array.isArray(ex.sheets)) return;
+      ex.sheets.forEach(s => {
+        if (!s || typeof s !== 'object') return;
+        const imgLen = typeof s.imageData === 'string' ? s.imageData.length : 0;
+        const pdfLen = typeof s.pdfDataUrl === 'string' ? s.pdfDataUrl.length : 0;
+        const bytes = imgLen + pdfLen;
+        if (bytes <= 0) return;
+        if (s.verified) {
+          verifiedCount++;
+          verifiedBytes += bytes;
+        } else {
+          unverifiedCount++;
+          unverifiedBytes += bytes;
+        }
+      });
+    });
+
+    return {
+      verifiedCount,
+      verifiedBytes,
+      unverifiedCount,
+      unverifiedBytes,
+      totalCount: verifiedCount + unverifiedCount,
+      totalBytes: verifiedBytes + unverifiedBytes
+    };
+  }
+
+  function pruneVerifiedAttachments(state, targetExamId) {
+    const exams = state && Array.isArray(state.exams) ? state.exams : [];
+    let prunedCount = 0;
+    let freedBytes = 0;
+
+    exams.forEach(ex => {
+      if (!ex || !Array.isArray(ex.sheets)) return;
+      if (targetExamId && ex.id !== targetExamId) return;
+      ex.sheets.forEach(s => {
+        if (!s || typeof s !== 'object' || !s.verified) return;
+        const imgLen = typeof s.imageData === 'string' ? s.imageData.length : 0;
+        const pdfLen = typeof s.pdfDataUrl === 'string' ? s.pdfDataUrl.length : 0;
+        const bytes = imgLen + pdfLen;
+        if (bytes <= 0) return;
+        s.imageData = null;
+        s.pdfDataUrl = null;
+        prunedCount++;
+        freedBytes += bytes;
+      });
+    });
+
+    return { prunedCount, freedBytes };
+  }
+
+  function exportSingleExamPackage(exam, options) {
+    const opts = (options && typeof options === 'object') ? options : {};
+    const includeSheets = Boolean(opts.includeSheets);
+    const normalized = normalizeSingleExam(exam ? JSON.parse(JSON.stringify(exam)) : null, 0);
+    if (!normalized) return null;
+
+    if (!includeSheets) {
+      normalized.sheets = [];
+      normalized.rosterId = null;
+    }
+
+    return {
+      format: 'sikoreksi-exam-package',
+      schemaVersion: SCHEMA_VERSION,
+      exportedAt: new Date().toISOString(),
+      includeSheets,
+      exam: normalized
+    };
+  }
+
+  function importSingleExamPackage(raw, existingRosters) {
+    if (!raw || typeof raw !== 'object') return null;
+
+    let candidate = null;
+    if (raw.format === 'sikoreksi-exam-package' && raw.exam && typeof raw.exam === 'object') {
+      candidate = raw.exam;
+    } else if (Array.isArray(raw.exams) && raw.exams.length > 0) {
+      candidate = raw.exams.find(ex => ex && ex.id === raw.activeExamId) || raw.exams[0];
+    } else if (raw.examInfo && raw.answerKey && Array.isArray(raw.sheets)) {
+      candidate = raw;
+    }
+    if (!candidate) return null;
+
+    const normalized = normalizeSingleExam(JSON.parse(JSON.stringify(candidate)), 0);
+    if (!normalized) return null;
+
+    const rosterIds = new Set(
+      (Array.isArray(existingRosters) ? existingRosters : [])
+        .map(r => r && r.id)
+        .filter(Boolean)
+    );
+    const now = new Date().toISOString();
+    normalized.id = newExamId('exam_imp');
+    normalized.createdAt = now;
+    normalized.updatedAt = now;
+    normalized.rosterId = (normalized.rosterId && rosterIds.has(normalized.rosterId)) ? normalized.rosterId : null;
+
+    return {
+      exam: normalized,
+      sheetsCount: normalized.sheets.length
+    };
+  }
+
   const api = {
     DB_NAME,
     FALLBACK_KEY,
@@ -1107,6 +1219,10 @@
     createRoster,
     matchStudentByAbsen,
     computeMissingRosterStudents,
+    computeAttachmentStats,
+    pruneVerifiedAttachments,
+    exportSingleExamPackage,
+    importSingleExamPackage,
     getActiveExam,
     isExamEditable,
     duplicateExamAsDraft,

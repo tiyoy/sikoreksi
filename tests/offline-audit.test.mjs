@@ -17,15 +17,16 @@ const PROD_FILES = [
   'js/omr.js',
   'js/pdf-extract.js',
   'js/reports.js',
+  'js/xlsx.js',
   'js/store.js',
   'js/chart.js',
   'js/app.js'
 ];
 
 test('all production files exist and contain zero external CDN/API URLs', () => {
-  // SVG namespace http://www.w3.org/2000/svg is a standard XML namespace identifier, not a network request
+  // SVG & OOXML namespace URIs are fixed XML namespace identifiers, not network requests
   const forbiddenPatterns = [
-    /https?:\/\/(?!www\.w3\.org\/2000\/svg)/i,
+    /https?:\/\/(?!www\.w3\.org\/2000\/svg|schemas\.openxmlformats\.org\/)/i,
     /cdn\.tailwindcss/i,
     /cdnjs\.cloudflare/i,
     /cdn\.jsdelivr/i,
@@ -105,7 +106,9 @@ test('SIKOREKSI v2 & v3 Phase 1 features (Detail/Edit, 6 types, Roster, Auto-ID 
   const swText = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
 
-  assert.ok(swText.includes("CACHE_NAME = 'sikoreksi-v3.2'"), 'Expected Service Worker cache bumped to sikoreksi-v3.2');
+  assert.ok(swText.includes("CACHE_NAME = 'sikoreksi-v3.3'"), 'Expected Service Worker cache bumped to sikoreksi-v3.3');
+  assert.ok(swText.includes("'./js/xlsx.js'"), 'Expected sw.js to precache ./js/xlsx.js');
+  assert.ok(html.includes('src="./js/xlsx.js"'), 'Expected index.html to load ./js/xlsx.js');
   for (const requiredId of [
     'exam-list-view',
     'exam-detail-view',
@@ -174,10 +177,31 @@ test('SIKOREKSI v2 & v3 Phase 1 features (Detail/Edit, 6 types, Roster, Auto-ID 
     'analysis-weakest-tp',
     'analysis-weakest-tp-desc',
     'tp-mastery-section',
-    'tp-mastery-list'
+    'tp-mastery-list',
+    // v3 Phase 3 DOM IDs
+    'btn-theme-toggle-sidebar',
+    'btn-theme-toggle-mobile',
+    'btn-theme-toggle-settings',
+    'btn-copy-grades-only',
+    'btn-copy-grades-tsv',
+    'cfg-clipboard-decimal-comma',
+    'btn-export-xlsx',
+    'cfg-csv-delimiter',
+    'btn-report-copy-grades',
+    'btn-report-copy-tsv',
+    'btn-import-exam-pkg',
+    'import-exam-pkg-input',
+    'btn-detail-export-template',
+    'btn-detail-export-full',
+    'set-attachment-usage',
+    'btn-prune-verified-attachments',
+    'review-empty-title',
+    'review-empty-desc',
+    'btn-disable-unverified-filter'
   ]) {
     assert.ok(html.includes(`id="${requiredId}"`), `Missing required DOM ID in index.html: ${requiredId}`);
   }
+  assert.ok(html.includes('v1, v2, maupun v3'), 'Restore JSON hint should mention v1, v2, maupun v3');
   assert.ok(appJs.includes('validateExamDraft'), 'app.js must run validateExamDraft before saving');
   assert.ok(appJs.includes('isExamEditable'), 'app.js must enforce isExamEditable on Detail Edit flow');
   assert.ok(appJs.includes('parseRosterText'), 'app.js must wire Roster Excel/CSV paste via store.parseRosterText');
@@ -200,8 +224,21 @@ test('SIKOREKSI v2 & v3 Phase 1 features (Detail/Edit, 6 types, Roster, Auto-ID 
   assert.match(appJs, /function cloneKeyArrays[\s\S]*?tpTag:/, 'cloneKeyArrays must preserve tpTag across all question types');
   assert.match(appJs, /function syncCountsAndOptionsIntoDraft[\s\S]*?tpTag:/, 'syncCountsAndOptionsIntoDraft must preserve tpTag');
 
+  // v3 Phase 3 app.js & CSS invariants (Dark Mode, .xlsx, e-Rapor copy, Storage Saver, MGMP, all minor fixes)
+  assert.ok(appJs.includes('exportToExcelXlsx'), 'app.js must wire .xlsx download');
+  assert.ok(appJs.includes('copyGradesForERapor'), 'app.js must wire e-Rapor / Excel clipboard copy with fallback');
+  assert.ok(appJs.includes('handlePruneVerifiedAttachments'), 'app.js must wire Storage Saver prune flow');
+  assert.ok(appJs.includes('handleImportExamPackage'), 'app.js must wire MGMP single-exam import');
+  assert.ok(appJs.includes('applyTheme'), 'app.js must wire persistent Dark Mode toggle');
+  assert.ok(appJs.includes('isRotatingReviewImage'), 'app.js must guard manual 90-degree rotation against double clicks');
+  assert.ok(appJs.includes('stashedPacketB'), 'app.js must stash Packet B during ab->single toggle in editor');
+
   // v2 & v3 review regression invariants
   const css = fs.readFileSync(path.join(ROOT, 'css/styles.css'), 'utf8');
+  assert.ok(css.includes('[data-theme="dark"]'), 'css/styles.css must define [data-theme="dark"] theme tokens');
+  assert.match(css, /\.roster-row-input\s*\{[^}]*min-height:\s*44px;/, '.roster-row-input must meet 44px touch target');
+  assert.match(css, /\.tp-tag-input\s*\{[^}]*min-height:\s*44px;/, '.tp-tag-input must meet 44px touch target');
+  assert.match(css, /@media print\s*\{[\s\S]*?background:\s*#ffffff\s*!important;/, '@media print must force light paper background even in Dark Mode');
   assert.match(css, /\.ljk-svg-wrap,\s*\.ljk-isian-item,\s*\.ljk-essay-item\s*\{\s*break-inside:\s*avoid;/, 'Print break-inside: avoid must target .ljk-svg-wrap, .ljk-isian-item, and .ljk-essay-item rather than clipping whole .report-ljk');
   assert.equal(/\.report-ljk\s*\{\s*break-inside:\s*avoid/.test(css), false, 'Whole .report-ljk must not lock multi-page LJKs with break-inside: avoid');
   assert.match(css, /\.camera-overlay-canvas\s*\{[^}]*object-fit:\s*cover;/, 'Camera overlay canvas must use object-fit: cover to match cropped <video>');
@@ -270,4 +307,45 @@ test('v3 Phase 2 review regression: Fast Review shortcuts let F select option F 
     activeSection: 'pg', validOpts: ['A', 'B', 'C', 'D', 'E']
   });
   assert.deepEqual(ctrlEnter, { type: 'verify-next' });
+});
+
+test('v3 Phase 3 review regression: Dark Mode contrast (.checklist-item, .report-action-card, semantic ink) and @media print .print-preview-card overrides hold', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css/styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+
+  // Important #1: .checklist-item must override light slate-50 background in Dark Mode
+  assert.match(
+    css,
+    /\[data-theme="dark"\]\s+\.checklist-item\s*\{[^}]*background:\s*#162338/,
+    '[data-theme="dark"] .checklist-item must define a dark background so white text is readable'
+  );
+
+  // Important #2: .report-action-card dark mode text/active rules and zero hardcoded dark inline text colors on surfaces
+  assert.match(css, /\[data-theme="dark"\]\s+\.report-action-card\s+h4/, 'Missing Dark Mode heading override for .report-action-card h4');
+  assert.match(css, /\[data-theme="dark"\]\s+\.report-action-card\.is-active/, 'Missing Dark Mode active state for .report-action-card.is-active');
+  assert.match(css, /\[data-theme="dark"\]\s+\.ink-navy/, 'Missing Dark Mode semantic .ink-navy class');
+
+  const inlineDarkColorRe = /color:\s*var\(--(?:navy|amber|rose|emerald)-(?:800|900)\)/;
+  const htmlLines = html.split(/\r?\n/);
+  for (let i = 0; i < htmlLines.length; i++) {
+    const line = htmlLines[i];
+    if (inlineDarkColorRe.test(line) && !/background:\s*var\(--(?:amber-500|rose-100)\)/.test(line)) {
+      assert.fail(`Hardcoded dark inline text color in index.html:${i + 1} breaks Dark Mode: ${line.trim()}`);
+    }
+  }
+  const appLines = appJs.split(/\r?\n/);
+  for (let i = 0; i < appLines.length; i++) {
+    const line = appLines[i];
+    if (inlineDarkColorRe.test(line)) {
+      assert.fail(`Hardcoded dark inline text color in js/app.js:${i + 1} breaks Dark Mode: ${line.trim()}`);
+    }
+  }
+
+  // Important #3: @media print must force .print-preview-card to light white paper even in Dark Mode
+  assert.match(
+    css,
+    /@media print\s*\{[\s\S]*?\[data-theme="dark"\]\s+\.print-preview-card[\s\S]*?background:\s*#ffffff\s*!important;/,
+    '@media print must force [data-theme="dark"] .print-preview-card to white background'
+  );
 });

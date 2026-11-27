@@ -45,19 +45,26 @@
       .replace(/'/g, '&#39;');
   }
 
-  function escapeCsvCell(value) {
-    let str = String(value == null ? '' : value);
+  function guardFormulaText(str) {
     // Guard spreadsheet formula execution (=, +, @, leading tab/CR, or - followed by payload; preserves standalone '-')
     if (/^[\t\r ]*[=+@]|^[\t\r ]*-(?!$)|^[\t\r]/.test(str)) {
-      str = "'" + str;
+      return "'" + str;
     }
-    if (/[",\r\n]/.test(str)) {
+    return str;
+  }
+
+  function escapeCsvCell(value, delimiter) {
+    const delim = delimiter === ';' ? ';' : ',';
+    const str = guardFormulaText(String(value == null ? '' : value));
+    if (str.includes('"') || str.includes('\r') || str.includes('\n') || str.includes(delim)) {
       return '"' + str.replace(/"/g, '""') + '"';
     }
     return str;
   }
 
-  function buildGradesCsv(stateOrExam) {
+  function buildGradesCsv(stateOrExam, options) {
+    const opts = (options && typeof options === 'object') ? options : {};
+    const delim = opts.delimiter === ';' ? ';' : ',';
     const exam = resolveExam(stateOrExam);
     const sheets = Array.isArray(exam.sheets) ? exam.sheets : [];
     const verified = sheets.filter(s => s && s.verified);
@@ -65,20 +72,21 @@
     const kktp = Number.isFinite(rawKktp) ? rawKktp : 75;
     const isMultiPacket = Boolean(exam.answerKey && exam.answerKey.packetMode === 'ab');
 
-    const header = isMultiPacket
-      ? 'No,Nama Siswa,No Peserta,Kelas,Paket,Benar Obj,Salah Obj,Kosong Obj,Skor PG,Skor PGK,Skor B/S,Skor Jodoh,Skor Isian,Skor Essay,Total Skor,Nilai Akhir,Status'
-      : 'No,Nama Siswa,No Peserta,Kelas,Benar Obj,Salah Obj,Kosong Obj,Skor PG,Skor PGK,Skor B/S,Skor Jodoh,Skor Isian,Skor Essay,Total Skor,Nilai Akhir,Status';
+    const headerCols = isMultiPacket
+      ? ['No', 'Nama Siswa', 'No Peserta', 'Kelas', 'Paket', 'Benar Obj', 'Salah Obj', 'Kosong Obj', 'Skor PG', 'Skor PGK', 'Skor B/S', 'Skor Jodoh', 'Skor Isian', 'Skor Essay', 'Total Skor', 'Nilai Akhir', 'Status']
+      : ['No', 'Nama Siswa', 'No Peserta', 'Kelas', 'Benar Obj', 'Salah Obj', 'Kosong Obj', 'Skor PG', 'Skor PGK', 'Skor B/S', 'Skor Jodoh', 'Skor Isian', 'Skor Essay', 'Total Skor', 'Nilai Akhir', 'Status'];
+    const header = headerCols.join(delim);
     const rows = verified.map((s, i) => {
       const st = s.stats || {};
       const finalGrade = Number(st.finalGrade || 0);
       const status = finalGrade >= kktp ? 'Tuntas' : 'Belum Tuntas';
       const baseCols = [
         i + 1,
-        escapeCsvCell(s.studentName || ''),
-        escapeCsvCell(s.studentNumber || '-'),
-        escapeCsvCell(s.studentClass || '-')
+        escapeCsvCell(s.studentName || '', delim),
+        escapeCsvCell(s.studentNumber || '-', delim),
+        escapeCsvCell(s.studentClass || '-', delim)
       ];
-      if (isMultiPacket) baseCols.push(escapeCsvCell(s.packet === 'B' ? 'B' : 'A'));
+      if (isMultiPacket) baseCols.push(escapeCsvCell(s.packet === 'B' ? 'B' : 'A', delim));
       return [
         ...baseCols,
         st.correct || 0,
@@ -93,10 +101,40 @@
         st.totalScore || 0,
         finalGrade.toFixed(1),
         status
-      ].join(',');
+      ].join(delim);
     });
 
     return '\uFEFF' + [header, ...rows].join('\n') + '\n';
+  }
+
+  function buildClipboardGradesText(sheets, mode, options) {
+    const opts = (options && typeof options === 'object') ? options : {};
+    const decimalComma = Boolean(opts.decimalComma);
+    const isMultiPacket = Boolean(opts.isMultiPacket);
+    const list = (Array.isArray(sheets) ? sheets : []).filter(s => s && typeof s === 'object');
+
+    const formatGrade = (val) => {
+      const numStr = Number(val || 0).toFixed(1);
+      return decimalComma ? numStr.replace('.', ',') : numStr;
+    };
+    const sanitizeTsvField = (val) => {
+      const flat = String(val == null ? '' : val).replace(/[\t\r\n]+/g, ' ').trim();
+      return guardFormulaText(flat);
+    };
+
+    if (mode === 'grades-only') {
+      return list.map(s => formatGrade(s.stats && s.stats.finalGrade)).join('\n');
+    }
+
+    return list.map(s => {
+      const cols = [
+        sanitizeTsvField(s.studentNumber || '-'),
+        sanitizeTsvField(s.studentName || '')
+      ];
+      if (isMultiPacket) cols.push(s.packet === 'B' ? 'B' : 'A');
+      cols.push(formatGrade(s.stats && s.stats.finalGrade));
+      return cols.join('\t');
+    }).join('\n');
   }
 
   function buildLjkSvg(answerKey, meta) {
@@ -559,7 +597,8 @@
       const remedialNames = remedialDetails.length
         ? remedialDetails.map(entry => {
             const s = entry.sheet;
-            const base = `${escapeHtml(s.studentName)} (${Number(s.stats.finalGrade).toFixed(1)})`;
+            const grade = Number((s && s.stats && s.stats.finalGrade) || 0).toFixed(1);
+            const base = `${escapeHtml(s.studentName)} (${grade})`;
             if (entry.weakTps && entry.weakTps.length > 0) {
               const tpTxt = entry.weakTps.map(t => `${escapeHtml(t.label)} (${Number(t.pct).toFixed(0)}%)`).join(', ');
               return `${base} — Perlu ulang: ${tpTxt}`;
@@ -568,7 +607,7 @@
           }).join('; ')
         : 'Tidak ada siswa remedial.';
       const enrichmentNames = analysis.enrichmentStudents.length
-        ? analysis.enrichmentStudents.map(s => `${escapeHtml(s.studentName)} (${Number(s.stats.finalGrade).toFixed(1)})`).join(', ')
+        ? analysis.enrichmentStudents.map(s => `${escapeHtml(s.studentName)} (${Number((s && s.stats && s.stats.finalGrade) || 0).toFixed(1)})`).join(', ')
         : 'Belum ada siswa tuntas.';
 
       return `
@@ -782,6 +821,7 @@
     escapeHtml,
     escapeCsvCell,
     buildGradesCsv,
+    buildClipboardGradesText,
     buildLjkSvg,
     buildReportHtml
   };

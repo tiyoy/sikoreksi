@@ -2,10 +2,12 @@
   'use strict';
 
   const NS = global.SIKOREKSI || {};
-  const { icons, scoring, omr, pdfExtract, reports, store, chart } = NS;
+  const { icons, scoring, omr, pdfExtract, reports, xlsx, store, chart } = NS;
+  const THEME_STORAGE_KEY = 'SIKOREKSI_THEME';
 
   let appState = store.createDefaultState();
   let draftAnswerKey = cloneAnswerKey(store.getActiveExam(appState).answerKey);
+  let stashedPacketB = null;
   let activeTab = 'dashboard';
   let activeQTypeTab = 'pg';
   let activeKeyPacket = 'A'; // 'A' | 'B'
@@ -19,6 +21,7 @@
   let reviewOnlyUnverified = false;
   let reviewOnlyFlagged = false;
   let activeReviewCardKey = null;
+  let isRotatingReviewImage = false;
   let cameraStream = null;
   let cameraFacingMode = 'environment';
   let cameraAutoTimer = null;
@@ -187,6 +190,59 @@
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
+  function resolveInitialTheme() {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_STORAGE_KEY) : null;
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch (_e) { /* ignore storage restrictions */ }
+    if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
+    return 'light';
+  }
+
+  function applyTheme(theme, persist) {
+    const next = theme === 'dark' ? 'dark' : 'light';
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.dataset.theme = next;
+    }
+    if (persist) {
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch (_e) { /* ignore */ }
+    }
+
+    const isDark = next === 'dark';
+    const nextIcon = isDark ? 'sun' : 'moon';
+    const nextLabel = isDark ? 'Mode Terang' : 'Mode Gelap';
+
+    const mobileBtn = $('btn-theme-toggle-mobile');
+    if (mobileBtn) {
+      mobileBtn.innerHTML = icons.icon(nextIcon, '');
+      mobileBtn.setAttribute('aria-label', `Ganti ke ${nextLabel}`);
+      mobileBtn.title = nextLabel;
+    }
+    ['btn-theme-toggle-sidebar', 'btn-theme-toggle-settings'].forEach(id => {
+      const btn = $(id);
+      if (!btn) return;
+      btn.innerHTML = `${icons.icon(nextIcon, 'icon-sm')} <span>${nextLabel}</span>`;
+      btn.setAttribute('aria-pressed', String(isDark));
+    });
+
+    const metaTheme = typeof document !== 'undefined' ? document.querySelector('meta[name="theme-color"]') : null;
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0b1220' : '#0a192f');
+
+    // Redraw distribution chart so dark/light grid & axis labels match immediately
+    if (typeof document !== 'undefined' && $('scoreDistributionChart')) {
+      updateDashboard();
+    }
+  }
+
+  function toggleTheme() {
+    const cur = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset.theme === 'dark') ? 'dark' : 'light';
+    applyTheme(cur === 'dark' ? 'light' : 'dark', true);
+  }
+
   async function updateStorageStatusUI() {
     const meta = await store.getStorageMeta(appState);
     const engineLabel = meta.engine === 'indexedDB'
@@ -202,6 +258,37 @@
         ? `${formatBytes(meta.estimatedBytes)} / ${formatBytes(meta.quotaBytes)}`
         : formatBytes(meta.estimatedBytes);
     }
+
+    const att = store.computeAttachmentStats(appState);
+    const attEl = $('set-attachment-usage');
+    if (attEl) {
+      attEl.className = att.verifiedCount > 0 ? 'badge badge-amber tabular' : 'badge badge-slate tabular';
+      attEl.textContent = `${att.verifiedCount} foto (${formatBytes(att.verifiedBytes)})`;
+    }
+    const pruneBtn = $('btn-prune-verified-attachments');
+    if (pruneBtn) {
+      pruneBtn.disabled = att.verifiedCount === 0;
+    }
+  }
+
+  function handlePruneVerifiedAttachments() {
+    const att = store.computeAttachmentStats(appState);
+    if (att.verifiedCount === 0) {
+      showToast('Tidak ada lampiran foto/PDF lembar terverifikasi yang perlu dibersihkan.', 'warning');
+      return;
+    }
+    showConfirmModal(
+      'Bersihkan Foto Lembar Terverifikasi?',
+      `Terdapat ${att.verifiedCount} lampiran foto/PDF lembar yang sudah diverifikasi (${formatBytes(att.verifiedBytes)}). Hanya lampiran gambar/PDF yang akan dihapus untuk menghemat memori — seluruh jawaban, skor, analisis butir, dan nilai resmi tetap aman.`,
+      async () => {
+        const res = store.pruneVerifiedAttachments(appState);
+        await persistState();
+        updateStorageStatusUI();
+        renderScanQueue();
+        if (activeTab === 'pemeriksaan') renderReviewWorkspace();
+        showToast(`Berhasil membersihkan ${res.prunedCount} foto terverifikasi (hemat ${formatBytes(res.freedBytes)}).`);
+      }
+    );
   }
 
   function updateNetworkStatusUI() {
@@ -367,6 +454,8 @@
     if (!appState.exams.some(ex => ex.id === examId)) return;
     appState.activeExamId = examId;
     activeReviewSheetId = null;
+    analysisPacketFilter = 'ALL';
+    stashedPacketB = null;
     persistState();
     updateBadges();
     updateDashboard();
@@ -735,6 +824,7 @@
     if (!exam) return;
     draftAnswerKey = cloneAnswerKey(exam.answerKey);
     activeKeyPacket = 'A';
+    stashedPacketB = null;
 
     const editable = store.isExamEditable(exam);
     $('key-locked-banner').classList.toggle('hidden', editable);
@@ -930,8 +1020,14 @@
     const rawIdMode = $('cfg-ljk-id-mode').value;
     draftAnswerKey.ljkIdMode = ['none', 'binary', 'bubble2'].includes(rawIdMode) ? rawIdMode : 'none';
     const nextPktMode = $('cfg-packet-mode').value === 'ab' ? 'ab' : 'single';
+    if (draftAnswerKey.packetMode === 'ab' && nextPktMode === 'single' && draftAnswerKey.packetB) {
+      stashedPacketB = cloneKeyArrays(draftAnswerKey.packetB, draftAnswerKey.defaultEssayBoxHeight || 4);
+    }
     draftAnswerKey.packetMode = nextPktMode;
     if (nextPktMode === 'ab') {
+      if (!draftAnswerKey.packetB && stashedPacketB) {
+        draftAnswerKey.packetB = cloneKeyArrays(stashedPacketB, draftAnswerKey.defaultEssayBoxHeight || 4);
+      }
       scoring.syncPacketBStructure(draftAnswerKey);
     } else {
       draftAnswerKey.packetB = null;
@@ -2046,6 +2142,10 @@
     activeReviewSheetId = sheets[nextIdx].id;
     activeReviewCardKey = null;
     previewZoom = 1;
+    if (reviewOnlyUnverified) {
+      populateReviewSelector();
+      return;
+    }
     $('select-student-review').value = activeReviewSheetId;
     renderReviewWorkspace();
   }
@@ -2400,21 +2500,21 @@
     const isCorrect = Boolean(ans) && ans === expectedKey;
     const isWrong = Boolean(ans) && ans !== expectedKey;
     let statusText = 'Kosong';
-    let statusColor = 'color: var(--amber-800);';
+    let statusCls = 'ink-amber-strong';
 
     if (flag === 'double') statusText = 'Ganda';
     else if (flag === 'unclear' && !ans) statusText = 'Ragu / Kosong';
     else if (flag === 'unclear' && ans) statusText = `Ragu (${safeAns})`;
     else if (!ans) statusText = 'Kosong';
-    else if (isCorrect) { statusText = 'Benar'; statusColor = 'color: var(--emerald-800);'; }
-    else if (isWrong) { statusText = 'Salah'; statusColor = 'color: var(--rose-800);'; }
+    else if (isCorrect) { statusText = 'Benar'; statusCls = 'ink-emerald-strong'; }
+    else if (isWrong) { statusText = 'Salah'; statusCls = 'ink-rose-strong'; }
 
     return `
       <div class="rev-pg-top">
         <strong class="tabular">#${num} <span style="font-weight: 600; color: var(--slate-500);">(Knc: ${safeKey})</span></strong>
         <div class="btn-row" style="gap: 4px;">
           ${markBadgeHtml(mark)}
-          <span class="rev-pg-status" style="${statusColor}">${statusText}</span>
+          <span class="rev-pg-status ${statusCls}">${statusText}</span>
         </div>
       </div>
       <div class="rev-pg-options" role="group" aria-label="Jawaban ${section} nomor ${num}">
@@ -2440,7 +2540,7 @@
         <strong class="tabular">PGK #${kObj.num} <span style="font-weight: 600; color: var(--slate-500);">(Knc: ${reports.escapeHtml(expected.join(','))})</span></strong>
         <div class="btn-row" style="gap: 4px;">
           ${markTags}
-          <span class="rev-pg-status tabular" style="color: ${fullRight ? 'var(--emerald-800)' : (earned > 0 ? 'var(--amber-800)' : 'var(--rose-800)')};">
+          <span class="rev-pg-status tabular ${fullRight ? 'ink-emerald-strong' : (earned > 0 ? 'ink-amber-strong' : 'ink-rose-strong')}">
             ${sel.length === 0 ? 'Kosong' : `${earned} / ${kObj.weight}`}
           </span>
         </div>
@@ -2484,6 +2584,19 @@
     if (!exam || !sheet) {
       workspace.classList.add('hidden');
       emptyState.classList.remove('hidden');
+      const totalSheets = exam && Array.isArray(exam.sheets) ? exam.sheets.length : 0;
+      const titleEl = $('review-empty-title');
+      const descEl = $('review-empty-desc');
+      const disableBtn = $('btn-disable-unverified-filter');
+      if (reviewOnlyUnverified && totalSheets > 0) {
+        if (titleEl) titleEl.textContent = 'Semua Lembar Sudah Diverifikasi';
+        if (descEl) descEl.innerHTML = `Seluruh <strong>${totalSheets}</strong> lembar jawaban pada ujian ini sudah terverifikasi. Nonaktifkan filter untuk meninjau ulang lembar terverifikasi.`;
+        if (disableBtn) disableBtn.classList.remove('hidden');
+      } else {
+        if (titleEl) titleEl.textContent = 'Belum Ada Lembar Jawaban Dipilih';
+        if (descEl) descEl.innerHTML = 'Unggah dan proses lembar jawaban siswa di menu <strong>Scan Jawaban Siswa</strong>, atau muat data simulasi di Dashboard.';
+        if (disableBtn) disableBtn.classList.add('hidden');
+      }
       return;
     }
 
@@ -2678,9 +2791,9 @@
       $('rev-isian-list').innerHTML = key.isianSingkatKeys.map((kObj, idx) => `
         <div class="essay-review-card" data-isian-card="${idx}">
           <div class="card-head" style="flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-            <strong style="font-size: 0.85rem; color: var(--navy-900); text-transform: uppercase;">Isian Singkat #${kObj.num} (Bobot: ${kObj.weight})</strong>
+            <strong class="ink-navy" style="font-size: 0.85rem; text-transform: uppercase;">Isian Singkat #${kObj.num} (Bobot: ${kObj.weight})</strong>
             <div class="btn-row">
-              <label for="rev-isian-score-${idx}" style="font-size: 0.78rem; font-weight: 800; color: var(--emerald-800);">Skor:</label>
+              <label for="rev-isian-score-${idx}" class="ink-emerald-strong" style="font-size: 0.78rem; font-weight: 800;">Skor:</label>
               <input id="rev-isian-score-${idx}" type="number" min="0" max="${kObj.weight}" step="0.5" value="${sheet.isianSingkatScores[idx] || 0}" data-action="rev-isian-score" data-iidx="${idx}" class="weight-input tabular" style="width: 72px; border-color: var(--emerald-600);" />
             </div>
           </div>
@@ -2710,9 +2823,9 @@
       $('rev-essay-list').innerHTML = key.essayKeys.map((eObj, idx) => `
         <div class="essay-review-card" data-essay-card="${idx}">
           <div class="card-head" style="flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-            <strong style="font-size: 0.85rem; color: var(--navy-900); text-transform: uppercase;">Soal Essay #${eObj.num} (Skor Maks: ${eObj.maxScore})</strong>
+            <strong class="ink-navy" style="font-size: 0.85rem; text-transform: uppercase;">Soal Essay #${eObj.num} (Skor Maks: ${eObj.maxScore})</strong>
             <div class="btn-row">
-              <label for="rev-essay-score-${idx}" style="font-size: 0.78rem; font-weight: 800; color: var(--emerald-800);">Skor Akhir Guru:</label>
+              <label for="rev-essay-score-${idx}" class="ink-emerald-strong" style="font-size: 0.78rem; font-weight: 800;">Skor Akhir Guru:</label>
               <input id="rev-essay-score-${idx}" type="number" min="0" max="${eObj.maxScore}" step="0.5" value="${sheet.essayScores[idx] || 0}" data-action="rev-essay-score" data-eidx="${idx}" class="weight-input tabular" style="width: 72px; border-color: var(--emerald-600);" />
             </div>
           </div>
@@ -2793,8 +2906,12 @@
       return;
     }
     const layout = omr.buildUnifiedOmrLayout(exam.answerKey);
-    if (layout.rows.length === 0) {
-      showToast('Tambahkan minimal 1 soal OMR (PG / PGK / B-S / Menjodohkan) terlebih dahulu.', 'warning');
+    const hasCalibratableTarget = layout.rows.length > 0 ||
+      Boolean(layout.binaryStrip) ||
+      (Array.isArray(layout.idBubbleRows) && layout.idBubbleRows.length > 0) ||
+      (Array.isArray(layout.packetCells) && layout.packetCells.length > 0);
+    if (!hasCalibratableTarget) {
+      showToast('Tambahkan minimal 1 soal OMR atau aktifkan mode ID/Paket LJK terlebih dahulu.', 'warning');
       return;
     }
 
@@ -3063,16 +3180,12 @@
     }
   }
 
-  function renderGradesTable() {
-    const exam = currentExam();
-    renderMissingRosterBox('grades-missing-box', 'grades-missing-count', 'grades-missing-roster-name', 'grades-missing-list', exam);
-    const tbody = $('grades-table-body');
-    const mobileList = $('grades-mobile-list');
+  function getFilteredSortedVerifiedSheets(exam) {
     const query = ($('search-student-input').value || '').toLowerCase().trim();
     const sortBy = $('sort-grades-select').value;
     const kktp = getKktp(exam);
 
-    let list = exam ? exam.sheets.filter(s => s.verified) : [];
+    let list = exam ? exam.sheets.filter(s => s && s.verified) : [];
     if (query) {
       list = list.filter(s =>
         (s.studentName || '').toLowerCase().includes(query) ||
@@ -3082,12 +3195,25 @@
     }
 
     list.sort((a, b) => {
+      const ga = Number((a.stats && a.stats.finalGrade) || 0);
+      const gb = Number((b.stats && b.stats.finalGrade) || 0);
       if (sortBy === 'name-asc') return (a.studentName || '').localeCompare(b.studentName || '');
-      if (sortBy === 'grade-desc') return b.stats.finalGrade - a.stats.finalGrade;
-      if (sortBy === 'grade-asc') return a.stats.finalGrade - b.stats.finalGrade;
-      if (sortBy === 'status') return Number(b.stats.finalGrade >= kktp) - Number(a.stats.finalGrade >= kktp);
+      if (sortBy === 'grade-desc') return gb - ga;
+      if (sortBy === 'grade-asc') return ga - gb;
+      if (sortBy === 'status') return Number(gb >= kktp) - Number(ga >= kktp);
       return 0;
     });
+    return list;
+  }
+
+  function renderGradesTable() {
+    const exam = currentExam();
+    renderMissingRosterBox('grades-missing-box', 'grades-missing-count', 'grades-missing-roster-name', 'grades-missing-list', exam);
+    const tbody = $('grades-table-body');
+    const mobileList = $('grades-mobile-list');
+    const kktp = getKktp(exam);
+    const isMultiPacket = Boolean(exam && exam.answerKey && exam.answerKey.packetMode === 'ab');
+    const list = getFilteredSortedVerifiedSheets(exam);
 
     if (list.length === 0) {
       tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted" style="padding: 28px;">Belum ada data nilai siswa yang terverifikasi.</td></tr>';
@@ -3096,18 +3222,23 @@
     }
 
     tbody.innerHTML = list.map((s, idx) => {
-      const pass = s.stats.finalGrade >= kktp;
-      const subj = Number(((s.stats.isianSingkatScore || 0) + (s.stats.essayScore || 0)).toFixed(2));
+      const st = s.stats || {};
+      const grade = Number(st.finalGrade || 0);
+      const pass = grade >= kktp;
+      const subj = Number(((st.isianSingkatScore || 0) + (st.essayScore || 0)).toFixed(2));
+      const pktBadge = isMultiPacket
+        ? ` <span class="badge ${s.packet === 'B' ? 'badge-blue' : 'badge-slate'}" style="margin-left: 6px; font-size: 0.7rem;">Paket ${s.packet === 'B' ? 'B' : 'A'}</span>`
+        : '';
       return `
         <tr>
           <td>${idx + 1}</td>
-          <td><strong>${reports.escapeHtml(s.studentName)}</strong></td>
+          <td><strong>${reports.escapeHtml(s.studentName)}</strong>${pktBadge}</td>
           <td>${reports.escapeHtml(s.studentClass || '-')}</td>
-          <td class="text-center text-emerald"><strong>${s.stats.correct}</strong></td>
-          <td class="text-center text-rose"><strong>${s.stats.wrong}</strong></td>
-          <td class="text-center text-muted">${s.stats.empty}</td>
+          <td class="text-center text-emerald"><strong>${st.correct || 0}</strong></td>
+          <td class="text-center text-rose"><strong>${st.wrong || 0}</strong></td>
+          <td class="text-center text-muted">${st.empty || 0}</td>
           <td class="text-center">${subj}</td>
-          <td class="text-center"><strong style="font-size: 1rem;">${s.stats.finalGrade.toFixed(1)}</strong></td>
+          <td class="text-center"><strong style="font-size: 1rem;">${grade.toFixed(1)}</strong></td>
           <td class="text-center"><span class="badge ${pass ? 'badge-emerald' : 'badge-rose'}">${pass ? 'Tuntas' : 'Belum Tuntas'}</span></td>
           <td class="text-center"><button type="button" class="btn btn-secondary btn-sm" data-action="detail-student" data-id="${reports.escapeHtml(s.id)}">Detail</button></td>
         </tr>
@@ -3115,24 +3246,29 @@
     }).join('');
 
     mobileList.innerHTML = list.map((s, idx) => {
-      const pass = s.stats.finalGrade >= kktp;
-      const subj = Number(((s.stats.isianSingkatScore || 0) + (s.stats.essayScore || 0)).toFixed(2));
+      const st = s.stats || {};
+      const grade = Number(st.finalGrade || 0);
+      const pass = grade >= kktp;
+      const subj = Number(((st.isianSingkatScore || 0) + (st.essayScore || 0)).toFixed(2));
+      const pktBadge = isMultiPacket
+        ? ` <span class="badge ${s.packet === 'B' ? 'badge-blue' : 'badge-slate'}" style="font-size: 0.7rem;">Paket ${s.packet === 'B' ? 'B' : 'A'}</span>`
+        : '';
       return `
         <article class="grade-mobile-card tabular">
           <div class="grade-mobile-top">
             <div>
-              <strong>${idx + 1}. ${reports.escapeHtml(s.studentName)}</strong>
+              <strong>${idx + 1}. ${reports.escapeHtml(s.studentName)}</strong>${pktBadge}
               <p class="section-subtitle" style="margin-top: 2px;">${reports.escapeHtml(s.studentClass || '-')} ${s.studentNumber ? '• No. ' + reports.escapeHtml(s.studentNumber) : ''}</p>
             </div>
             <div style="text-align: right;">
-              <div style="font-size: 1.3rem; font-weight: 800; color: var(--navy-900);">${s.stats.finalGrade.toFixed(1)}</div>
+              <div style="font-size: 1.3rem; font-weight: 800;">${grade.toFixed(1)}</div>
               <span class="badge ${pass ? 'badge-emerald' : 'badge-rose'}">${pass ? 'Tuntas' : 'Belum Tuntas'}</span>
             </div>
           </div>
           <div class="grade-mobile-stats">
-            <div><span>Benar</span><strong class="text-emerald">${s.stats.correct}</strong></div>
-            <div><span>Salah</span><strong class="text-rose">${s.stats.wrong}</strong></div>
-            <div><span>Kosong</span><strong>${s.stats.empty}</strong></div>
+            <div><span>Benar</span><strong class="text-emerald">${st.correct || 0}</strong></div>
+            <div><span>Salah</span><strong class="text-rose">${st.wrong || 0}</strong></div>
+            <div><span>Kosong</span><strong>${st.empty || 0}</strong></div>
             <div><span>Isian/Essay</span><strong>${subj}</strong></div>
           </div>
           <button type="button" class="btn btn-secondary btn-sm btn-full" data-action="detail-student" data-id="${reports.escapeHtml(s.id)}">Lihat Detail &amp; Koreksi</button>
@@ -3177,15 +3313,16 @@
     const remDetails = Array.isArray(analysis.remedialDetails) ? analysis.remedialDetails : [];
     remedialDiv.innerHTML = remDetails.length
       ? remDetails.map(({ sheet: s, weakTps }) => {
+          const gradeStr = Number((s && s.stats && s.stats.finalGrade) || 0).toFixed(1);
           const weakHtml = (weakTps && weakTps.length > 0)
             ? `<div class="remedial-tp-list">${weakTps.map(t => `<span class="remedial-tp-subchip">${reports.escapeHtml(t.label)} (${Number(t.pct).toFixed(0)}%)</span>`).join('')}</div>`
             : '';
           if (!weakHtml) {
-            return `<span class="chip chip-rose">${reports.escapeHtml(s.studentName)} (${s.stats.finalGrade.toFixed(1)})</span>`;
+            return `<span class="chip chip-rose">${reports.escapeHtml(s.studentName)} (${gradeStr})</span>`;
           }
           return `
             <div class="remedial-student-block">
-              <strong style="font-size: 0.82rem; color: var(--rose-900);">${reports.escapeHtml(s.studentName)} (${s.stats.finalGrade.toFixed(1)})</strong>
+              <strong class="ink-rose" style="font-size: 0.82rem;">${reports.escapeHtml(s.studentName)} (${gradeStr})</strong>
               ${weakHtml}
             </div>
           `;
@@ -3193,7 +3330,7 @@
       : '<span class="section-subtitle">Tidak ada siswa yang memerlukan remedial.</span>';
 
     enrichmentDiv.innerHTML = analysis.enrichmentStudents.length
-      ? analysis.enrichmentStudents.map(s => `<span class="chip chip-emerald">${reports.escapeHtml(s.studentName)} (${s.stats.finalGrade.toFixed(1)})</span>`).join('')
+      ? analysis.enrichmentStudents.map(s => `<span class="chip chip-emerald">${reports.escapeHtml(s.studentName)} (${Number((s && s.stats && s.stats.finalGrade) || 0).toFixed(1)})</span>`).join('')
       : '<span class="section-subtitle">Belum ada siswa tuntas.</span>';
 
     // TP / KD Mastery section
@@ -3213,7 +3350,7 @@
             <div class="tp-mastery-card tabular">
               <div class="tp-mastery-head">
                 <div>
-                  <strong style="color: var(--navy-900); font-size: 0.88rem;">${reports.escapeHtml(g.label)}</strong>
+                  <strong class="ink-navy" style="font-size: 0.88rem;">${reports.escapeHtml(g.label)}</strong>
                   <div class="section-subtitle" style="margin: 2px 0 0; font-size: 0.75rem;">${reports.escapeHtml(g.itemLabels.join(', '))}</div>
                 </div>
                 <span class="badge ${badgeCls}">${reports.escapeHtml(g.status)}</span>
@@ -3221,9 +3358,9 @@
               <div class="tp-progress-track">
                 <div class="tp-progress-fill ${fillCls}" style="width: ${Math.min(100, Math.max(0, g.avgPct))}%;"></div>
               </div>
-              <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--slate-600);">
-                <span>Rata-rata capaian: <strong style="color: var(--navy-900);">${Number(g.avgPct).toFixed(1)}%</strong></span>
-                <span>Tuntas KKTP: <strong>${g.passCount}/${analysis.sampleSize} (${g.passPct}%)</strong></span>
+              <div class="ink-muted" style="display: flex; justify-content: space-between; font-size: 0.78rem;">
+                <span>Rata-rata capaian: <strong class="ink-navy">${Number(g.avgPct).toFixed(1)}%</strong></span>
+                <span>Tuntas KKTP: <strong class="ink-navy">${g.passCount}/${analysis.sampleSize} (${g.passPct}%)</strong></span>
               </div>
             </div>
           `;
@@ -3247,7 +3384,12 @@
     const revEl = $('analysis-revision-count');
     const revDescEl = $('analysis-revision-desc');
     if (revEl && revDescEl) {
-      if (analysis.sampleSize < 4 || analysis.items.length === 0) {
+      if (analysis.items.length === 0) {
+        revEl.textContent = '-';
+        revDescEl.textContent = analysis.sampleSize > 0
+          ? 'Tidak ada butir soal objektif untuk dianalisis'
+          : 'Butuh minimal 4 siswa terverifikasi';
+      } else if (analysis.sampleSize < 4) {
         revEl.textContent = '-';
         revDescEl.textContent = 'Butuh minimal 4 siswa terverifikasi';
       } else {
@@ -3400,14 +3542,41 @@
     $('print-area').innerHTML = reports.buildReportHtml(appState.currentReportType, appState, selectedId);
   }
 
+  function exportToExcelXlsx() {
+    const exam = currentExam();
+    const verified = exam ? exam.sheets.filter(s => s && s.verified) : [];
+    if (verified.length === 0) {
+      showToast('Belum ada data nilai terverifikasi untuk diekspor ke Excel (.xlsx).', 'warning');
+      return;
+    }
+    if (!xlsx || typeof xlsx.buildExamWorkbookBytes !== 'function') {
+      showToast('Modul Excel (.xlsx) belum tersedia.', 'error');
+      return;
+    }
+    const bytes = xlsx.buildExamWorkbookBytes(appState, { packetFilter: analysisPacketFilter });
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeSubj = (exam.examInfo.subject || 'Ulangan').replace(/[^\w\-]+/g, '_');
+    a.download = `Laporan_SIKOREKSI_${safeSubj}.xlsx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('Workbook Excel (.XLSX) 3 sheet berhasil diunduh!');
+  }
+
   function exportToExcelCSV() {
     const exam = currentExam();
-    const verified = exam ? exam.sheets.filter(s => s.verified) : [];
+    const verified = exam ? exam.sheets.filter(s => s && s.verified) : [];
     if (verified.length === 0) {
       showToast('Belum ada data nilai terverifikasi untuk diekspor.', 'warning');
       return;
     }
-    const csv = reports.buildGradesCsv(exam);
+    const delimSel = $('cfg-csv-delimiter');
+    const delimiter = (delimSel && delimSel.value === ';') ? ';' : ',';
+    const csv = reports.buildGradesCsv(exam, { delimiter });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -3416,7 +3585,112 @@
     a.download = `Nilai_SIKOREKSI_${safeSubj}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('File Excel (CSV) 6 tipe soal berhasil diunduh!');
+    showToast(`File CSV (pemisah "${delimiter}") berhasil diunduh!`);
+  }
+
+  async function copyTextToClipboard(text) {
+    if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_err) { /* fallback below for file:// or denied permission */ }
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand && document.execCommand('copy');
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    } catch (_err2) {
+      return false;
+    }
+  }
+
+  async function copyGradesForERapor(mode, useAllVerified) {
+    const exam = currentExam();
+    if (!exam) return;
+    const list = useAllVerified
+      ? exam.sheets.filter(s => s && s.verified)
+      : getFilteredSortedVerifiedSheets(exam);
+    if (list.length === 0) {
+      showToast('Belum ada data nilai siswa terverifikasi untuk disalin.', 'warning');
+      return;
+    }
+    const decChk = $('cfg-clipboard-decimal-comma');
+    const decimalComma = decChk ? Boolean(decChk.checked) : true;
+    const isMultiPacket = Boolean(exam.answerKey && exam.answerKey.packetMode === 'ab');
+    const text = reports.buildClipboardGradesText(list, mode, { decimalComma, isMultiPacket });
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      const label = mode === 'grades-only' ? 'kolom nilai (e-Rapor)' : 'tabel nilai bertab (Excel/Sheets)';
+      showToast(`Berhasil menyalin ${list.length} baris ${label} ke clipboard! Siap Ctrl+V.`);
+    } else {
+      showToast('Browser memblokir akses clipboard otomatis. Gunakan tombol Unduh Excel (.XLSX) atau CSV.', 'warning');
+    }
+  }
+
+  function exportExamPackage(includeSheets) {
+    const exam = appState.exams.find(ex => ex.id === detailExamId) || currentExam();
+    if (!exam) return;
+    const pkg = store.exportSingleExamPackage(exam, { includeSheets: Boolean(includeSheets) });
+    if (!pkg) {
+      showToast('Gagal menyiapkan paket ujian.', 'error');
+      return;
+    }
+    const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeSubj = (exam.examInfo.subject || 'Ujian').replace(/[^\w\-]+/g, '_');
+    const suffix = includeSheets ? 'Lengkap' : 'Template_MGMP';
+    a.download = `SIKOREKSI_${safeSubj}_${suffix}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(
+      includeSheets
+        ? `Paket ujian lengkap (${pkg.exam.sheets.length} lembar siswa) berhasil diekspor!`
+        : 'Template & Kunci Ujian MGMP (tanpa data siswa) berhasil diekspor!'
+    );
+  }
+
+  function handleImportExamPackage(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const parsed = JSON.parse(e.target.result);
+        const imported = store.importSingleExamPackage(parsed, appState.rosters);
+        if (!imported || !imported.exam) {
+          showToast('File bukan paket ujian SIKOREKSI yang valid.', 'error');
+          return;
+        }
+        appState.exams.unshift(imported.exam);
+        appState.activeExamId = imported.exam.id;
+        detailExamId = imported.exam.id;
+        activeReviewSheetId = null;
+        analysisPacketFilter = 'ALL';
+        stashedPacketB = null;
+        persistState();
+        initUI();
+        openExamDetail(imported.exam.id);
+        showToast(
+          imported.sheetsCount > 0
+            ? `Ujian "${imported.exam.examInfo.subject || 'Impor'}" (${imported.sheetsCount} lembar) berhasil diimpor!`
+            : `Template ujian "${imported.exam.examInfo.subject || 'Impor'}" berhasil diimpor dan siap diedit!`
+        );
+      } catch (_err) {
+        showToast('Gagal membaca file JSON paket ujian.', 'error');
+      }
+    };
+    reader.readAsText(file);
+    event.target.value = '';
   }
 
   // ==========================================
@@ -3448,6 +3722,8 @@
         }
         appState = normalized;
         activeReviewSheetId = null;
+        analysisPacketFilter = 'ALL';
+        stashedPacketB = null;
         detailExamId = appState.activeExamId;
         examSubView = 'list';
         persistState();
@@ -3469,6 +3745,8 @@
       async () => {
         appState = store.createDefaultState();
         activeReviewSheetId = null;
+        analysisPacketFilter = 'ALL';
+        stashedPacketB = null;
         detailExamId = appState.activeExamId;
         examSubView = 'list';
         await store.clearStorage();
@@ -3484,6 +3762,8 @@
     appState = store.createSampleState();
     const active = currentExam();
     activeReviewSheetId = active && active.sheets[0] ? active.sheets[0].id : null;
+    analysisPacketFilter = 'ALL';
+    stashedPacketB = null;
     detailExamId = appState.activeExamId;
     examSubView = 'list';
     persistState();
@@ -3560,10 +3840,21 @@
         showToast('Tidak ditemukan nama siswa pada teks yang ditempel.', 'warning');
         return;
       }
-      draftRosterStudents = parsed;
-      $('roster-paste-input').value = '';
-      renderRosterStudentsTable();
-      showToast(`${parsed.length} siswa berhasil diuraikan ke tabel roster!`);
+      const applyParsed = () => {
+        draftRosterStudents = parsed;
+        $('roster-paste-input').value = '';
+        renderRosterStudentsTable();
+        showToast(`${parsed.length} siswa berhasil diuraikan ke tabel roster!`);
+      };
+      if (draftRosterStudents.length > 0) {
+        showConfirmModal(
+          'Timpa Daftar Siswa Saat Ini?',
+          `Tabel roster sudah berisi ${draftRosterStudents.length} siswa. Apakah Anda yakin ingin menggantinya dengan ${parsed.length} siswa dari teks yang ditempel?`,
+          applyParsed
+        );
+      } else {
+        applyParsed();
+      }
     });
     $('btn-add-roster-row').addEventListener('click', () => {
       const used = new Set(draftRosterStudents.map(s => parseInt(s.absen, 10)));
@@ -3726,6 +4017,9 @@
       appState.currentReportType = 'template-ljk';
       switchTab('laporan');
     });
+    $('btn-detail-export-template').addEventListener('click', () => exportExamPackage(false));
+    $('btn-detail-export-full').addEventListener('click', () => exportExamPackage(true));
+    $('import-exam-pkg-input').addEventListener('change', handleImportExamPackage);
 
     $('btn-editor-cancel').addEventListener('click', () => openExamDetail(appState.activeExamId));
     $('form-exam-info').addEventListener('submit', (e) => {
@@ -4111,14 +4405,25 @@
 
     // Review workspace & Fast Review controls
     $('select-student-review').addEventListener('change', () => {
+      activeReviewSheetId = $('select-student-review').value;
       previewZoom = 1;
       activeReviewCardKey = null;
-      renderReviewWorkspace();
+      if (reviewOnlyUnverified) {
+        populateReviewSelector();
+      } else {
+        renderReviewWorkspace();
+      }
     });
     $('btn-rev-prev').addEventListener('click', () => stepReviewStudent(-1));
     $('btn-rev-next').addEventListener('click', () => stepReviewStudent(1));
     $('rev-filter-unverified').addEventListener('change', () => {
       reviewOnlyUnverified = Boolean($('rev-filter-unverified').checked);
+      populateReviewSelector();
+    });
+    $('btn-disable-unverified-filter').addEventListener('click', () => {
+      reviewOnlyUnverified = false;
+      const chk = $('rev-filter-unverified');
+      if (chk) chk.checked = false;
       populateReviewSelector();
     });
     $('btn-rev-filter-flagged').addEventListener('click', toggleReviewFlagFilter);
@@ -4135,18 +4440,28 @@
       applyPreviewZoom();
     });
     $('btn-rotate-img').addEventListener('click', async () => {
+      if (isRotatingReviewImage) return;
       const exam = currentExam();
       const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
       if (!sheet || !sheet.imageData) return;
+      isRotatingReviewImage = true;
+      const btn = $('btn-rotate-img');
+      if (btn) btn.disabled = true;
       try {
         sheet.imageData = await rotateImageDataUrl90(sheet.imageData);
         sheet.omrCorners = null;
+        sheet.detectedRotation = 0;
+        const rotBadge = $('rev-rotation-badge');
+        if (rotBadge) rotBadge.classList.add('hidden');
         $('review-image-preview').src = sheet.imageData;
         persistState();
         renderScanQueue();
         showToast('Foto diputar 90° dan disimpan.');
       } catch (_err) {
         showToast('Gagal memutar foto.', 'error');
+      } finally {
+        isRotatingReviewImage = false;
+        if (btn) btn.disabled = false;
       }
     });
     $('btn-open-calibration').addEventListener('click', openCalibrationModal);
@@ -4383,9 +4698,18 @@
     $('report-student-select').addEventListener('change', updatePrintPreview);
     $('report-ljk-batch-mode').addEventListener('change', updatePrintPreview);
     $('report-ljk-packet-assign').addEventListener('change', updatePrintPreview);
+    $('btn-export-xlsx').addEventListener('click', exportToExcelXlsx);
     $('btn-export-csv').addEventListener('click', exportToExcelCSV);
+    $('btn-copy-grades-only').addEventListener('click', () => copyGradesForERapor('grades-only', false));
+    $('btn-copy-grades-tsv').addEventListener('click', () => copyGradesForERapor('full-tsv', false));
+    $('btn-report-copy-grades').addEventListener('click', () => copyGradesForERapor('grades-only', true));
+    $('btn-report-copy-tsv').addEventListener('click', () => copyGradesForERapor('full-tsv', true));
     $('btn-print-now').addEventListener('click', () => window.print());
 
+    $('btn-theme-toggle-sidebar').addEventListener('click', toggleTheme);
+    $('btn-theme-toggle-mobile').addEventListener('click', toggleTheme);
+    $('btn-theme-toggle-settings').addEventListener('click', toggleTheme);
+    $('btn-prune-verified-attachments').addEventListener('click', handlePruneVerifiedAttachments);
     $('btn-backup-json').addEventListener('click', backupDataJSON);
     $('restore-json-input').addEventListener('change', restoreDataJSON);
     $('btn-reset-all').addEventListener('click', confirmResetAllData);
@@ -4396,6 +4720,7 @@
 
   async function boot() {
     icons.hydrateIcons(document);
+    applyTheme(resolveInitialTheme(), false);
     bindEvents();
     updateNetworkStatusUI();
     registerServiceWorker();

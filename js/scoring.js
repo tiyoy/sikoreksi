@@ -24,7 +24,7 @@
   }
 
   function cleanTpTag(raw) {
-    return String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    return String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 80).trim();
   }
 
   function normalizeTpTagKey(raw) {
@@ -552,7 +552,8 @@
     }
     const upperMean = upperSum / groupSize;
     const lowerMean = lowerSum / groupSize;
-    const index = Number((upperMean - lowerMean).toFixed(2));
+    const rawIdx = Number((upperMean - lowerMean).toFixed(2));
+    const index = Object.is(rawIdx, -0) ? 0 : rawIdx;
     return {
       index,
       label: classifyDiscrimination(index),

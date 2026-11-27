@@ -51,6 +51,18 @@
     const yMax = maxData <= 4 ? 4 : Math.ceil(maxData / 4) * 4;
     const steps = 4;
 
+    const isDark = typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset.theme === 'dark';
+    const gridBaseColor = isDark ? '#334155' : '#cbd5e1';
+    const gridLineColor = isDark ? '#1e293b' : '#e2e8f0';
+    const yLabelColor = isDark ? '#94a3b8' : '#64748b';
+    const hoverBgColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.05)';
+    const valActiveColor = isDark ? '#f8fafc' : '#0f172a';
+    const valZeroColor = isDark ? '#64748b' : '#94a3b8';
+    const xLabelHoverColor = isDark ? '#f8fafc' : '#0a192f';
+    const xLabelColor = isDark ? '#cbd5e1' : '#475569';
+    const tooltipBg = isDark ? '#f8fafc' : '#0a192f';
+    const tooltipFg = isDark ? '#0f172a' : '#ffffff';
+
     ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
     ctx.textBaseline = 'middle';
 
@@ -58,14 +70,14 @@
     for (let i = 0; i <= steps; i++) {
       const val = Math.round((yMax / steps) * i);
       const y = padTop + plotH - (plotH * i) / steps;
-      ctx.strokeStyle = i === 0 ? '#cbd5e1' : '#e2e8f0';
+      ctx.strokeStyle = i === 0 ? gridBaseColor : gridLineColor;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padLeft, Math.round(y) + 0.5);
       ctx.lineTo(padLeft + plotW, Math.round(y) + 0.5);
       ctx.stroke();
 
-      ctx.fillStyle = '#64748b';
+      ctx.fillStyle = yLabelColor;
       ctx.textAlign = 'right';
       ctx.fillText(String(val), padLeft - 8, y);
     }
@@ -85,7 +97,7 @@
       st.barRects.push({ x: padLeft + i * slotW, y: padTop, w: slotW, h: plotH, val, label: labels[i] });
 
       if (isHovered) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.05)';
+        ctx.fillStyle = hoverBgColor;
         ctx.fillRect(padLeft + i * slotW + 2, padTop, slotW - 4, plotH);
       }
 
@@ -95,14 +107,14 @@
       ctx.globalAlpha = 1;
 
       // Value above bar
-      ctx.fillStyle = val > 0 ? '#0f172a' : '#94a3b8';
+      ctx.fillStyle = val > 0 ? valActiveColor : valZeroColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.font = '700 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       ctx.fillText(String(val), x + barW / 2, Math.max(14, y - 5));
 
       // X axis label
-      ctx.fillStyle = isHovered ? '#0a192f' : '#475569';
+      ctx.fillStyle = isHovered ? xLabelHoverColor : xLabelColor;
       ctx.textBaseline = 'top';
       ctx.font = (isHovered ? '700 ' : '600 ') + '11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       ctx.fillText(labels[i], x + barW / 2, padTop + plotH + 10);
@@ -119,10 +131,10 @@
       const tx = Math.max(8, Math.min(cssW - tw - 8, cx - tw / 2));
       const ty = 4;
 
-      ctx.fillStyle = '#0a192f';
+      ctx.fillStyle = tooltipBg;
       drawRoundedTopRect(ctx, tx, ty, tw, th, 6);
       ctx.fillRect(tx, ty + th - 6, tw, 6);
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = tooltipFg;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, tx + tw / 2, ty + th / 2);

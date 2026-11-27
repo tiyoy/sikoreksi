@@ -433,3 +433,49 @@ test('v3 Phase 2: buildReportHtml analisis-soal renders TP/KD, Daya Pembeda, Pen
   assert.ok(htmlPktA.includes('A:75%*'), 'Packet A distractor summary should show key A percentage');
   assert.ok(!htmlPktA.includes('Eka'), 'Packet B student must be excluded when packetFilter is A');
 });
+
+test('v3 Phase 3: buildGradesCsv supports Indonesian semicolon delimiter, buildClipboardGradesText formats e-Rapor/TSV safely, and analisis-soal guards missing stats', () => {
+  const exam = {
+    examInfo: { school: 'SMAN 1', teacher: 'Guru', subject: 'IPA', className: 'X-1', semester: 'Ganjil', year: '2026/2027', type: 'PH' },
+    answerKey: {
+      kktp: 75,
+      packetMode: 'ab',
+      optionsCount: 4,
+      pgKeys: [{ num: 1, key: 'A', weight: 10 }],
+      pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: [],
+      packetB: { pgKeys: [{ num: 1, key: 'B', weight: 10 }], pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: [] }
+    },
+    sheets: [
+      { id: 's1', verified: true, packet: 'A', studentName: 'Ani; Putri\tX\n', studentNumber: '001', studentClass: 'X-1', pgAnswers: ['A'], stats: { correct: 1, wrong: 0, empty: 0, pgScore: 10, totalScore: 10, finalGrade: 92.5 } },
+      { id: 's2', verified: true, packet: 'B', studentName: '=SUM(A1)', studentNumber: '002', studentClass: 'X-1', pgAnswers: ['A'], stats: { correct: 0, wrong: 1, empty: 0, pgScore: 0, totalScore: 0, finalGrade: 40.0 } }
+    ]
+  };
+
+  const semiCsv = reports.buildGradesCsv(exam, { delimiter: ';' });
+  const lines = semiCsv.slice(1).trim().split('\n');
+  assert.ok(lines[0].startsWith('No;Nama Siswa;No Peserta;Kelas;Paket;'), 'Expected semicolon-delimited header');
+  assert.ok(lines[1].includes('"Ani; Putri\tX\n"') || lines[1].includes('"Ani; Putri'), 'Cell containing semicolon must be quoted');
+  assert.ok(semiCsv.includes("'=SUM(A1)"), 'Formula injection must be guarded in semicolon CSV');
+
+  // Clipboard: grades-only with comma decimal vs dot decimal
+  const gradesComma = reports.buildClipboardGradesText(exam.sheets, 'grades-only', { decimalComma: true });
+  assert.equal(gradesComma, '92,5\n40,0');
+  const gradesDot = reports.buildClipboardGradesText(exam.sheets, 'grades-only', { decimalComma: false });
+  assert.equal(gradesDot, '92.5\n40.0');
+
+  // Clipboard: full-tsv sanitizes tabs/newlines, guards formulas, includes Paket when multi-packet
+  const tsv = reports.buildClipboardGradesText(exam.sheets, 'full-tsv', { decimalComma: true, isMultiPacket: true });
+  const tsvLines = tsv.split('\n');
+  assert.equal(tsvLines.length, 2);
+  assert.equal(tsvLines[0], '001\tAni; Putri X\tA\t92,5');
+  assert.equal(tsvLines[1], "002\t'=SUM(A1)\tB\t40,0");
+
+  // Null-guard on missing sheet.stats in analisis-soal report
+  const rawNoStatsExam = {
+    ...exam,
+    answerKey: { ...exam.answerKey, packetMode: 'single', packetB: null },
+    sheets: [{ id: 'ns1', verified: true, studentName: 'Tanpa Stats', pgAnswers: ['B'] }]
+  };
+  const noStatsHtml = reports.buildReportHtml('analisis-soal', rawNoStatsExam);
+  assert.ok(noStatsHtml.includes('Tanpa Stats (0.0)'), 'Missing stats must fall back safely to 0.0');
+});

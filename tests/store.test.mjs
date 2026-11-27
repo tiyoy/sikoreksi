@@ -329,3 +329,81 @@ test('v3 Phase 2: tpTag persists and normalizes across all 6 question types, leg
   assert.ok(sample.exams[1].answerKey.pgKompleksKeys[0].tpTag.length > 0, 'akmDraft PGK should have sample tpTag');
   assert.equal(sample.exams[1].answerKey.packetB.pgKeys[0].tpTag, sample.exams[1].answerKey.pgKeys[0].tpTag);
 });
+
+test('v3 Phase 3: computeAttachmentStats and pruneVerifiedAttachments clear ONLY verified sheet images/PDFs without losing scores', () => {
+  const sample = store.createSampleState();
+  const bio = store.getActiveExam(sample);
+  const fakeImg = 'data:image/jpeg;base64,' + 'A'.repeat(2000);
+  const fakePdf = 'data:application/pdf;base64,' + 'B'.repeat(1000);
+
+  bio.sheets[0].verified = true;
+  bio.sheets[0].imageData = fakeImg;
+  bio.sheets[1].verified = true;
+  bio.sheets[1].pdfDataUrl = fakePdf;
+  bio.sheets[2].verified = false;
+  bio.sheets[2].imageData = fakeImg;
+
+  const beforeScore0 = bio.sheets[0].stats.finalGrade;
+  const beforeAns0 = bio.sheets[0].pgAnswers.slice();
+
+  const statsBefore = store.computeAttachmentStats(sample);
+  assert.equal(statsBefore.verifiedCount, 2);
+  assert.equal(statsBefore.verifiedBytes, fakeImg.length + fakePdf.length);
+  assert.equal(statsBefore.unverifiedCount, 1);
+  assert.equal(statsBefore.unverifiedBytes, fakeImg.length);
+  assert.equal(statsBefore.totalCount, 3);
+
+  const res = store.pruneVerifiedAttachments(sample);
+  assert.equal(res.prunedCount, 2);
+  assert.equal(res.freedBytes, fakeImg.length + fakePdf.length);
+  assert.equal(bio.sheets[0].imageData, null);
+  assert.equal(bio.sheets[1].pdfDataUrl, null);
+  assert.equal(bio.sheets[2].imageData, fakeImg, 'Unverified sheet photo must remain intact');
+  assert.equal(bio.sheets[0].stats.finalGrade, beforeScore0, 'Verified score must remain intact');
+  assert.deepEqual(bio.sheets[0].pgAnswers, beforeAns0, 'Verified answers must remain intact');
+
+  const statsAfter = store.computeAttachmentStats(sample);
+  assert.equal(statsAfter.verifiedCount, 0);
+  assert.equal(statsAfter.verifiedBytes, 0);
+  assert.equal(statsAfter.unverifiedCount, 1);
+});
+
+test('v3 Phase 3: exportSingleExamPackage and importSingleExamPackage support MGMP template & full exam sharing cleanly', () => {
+  const sample = store.createSampleState();
+  const bio = store.getActiveExam(sample);
+  const akm = sample.exams[1];
+
+  // Default template export strips sheets and foreign rosterId, keeps keys/tpTag/packetB
+  const tplPkg = store.exportSingleExamPackage(akm);
+  assert.equal(tplPkg.format, 'sikoreksi-exam-package');
+  assert.equal(tplPkg.schemaVersion, 3);
+  assert.equal(tplPkg.includeSheets, false);
+  assert.equal(tplPkg.exam.sheets.length, 0);
+  assert.equal(tplPkg.exam.rosterId, null);
+  assert.ok(tplPkg.exam.answerKey.packetB);
+  assert.ok(tplPkg.exam.answerKey.pgKeys[0].tpTag.length > 0);
+
+  // Full export retains student sheets
+  const fullPkg = store.exportSingleExamPackage(bio, { includeSheets: true });
+  assert.equal(fullPkg.includeSheets, true);
+  assert.equal(fullPkg.exam.sheets.length, 5);
+
+  // Import into a different teacher's device (no matching roster) -> new unique ID, rosterId cleared
+  const imp1 = store.importSingleExamPackage(fullPkg, []);
+  assert.ok(imp1 && imp1.exam);
+  assert.notEqual(imp1.exam.id, bio.id);
+  assert.equal(imp1.exam.rosterId, null, 'Foreign rosterId must be cleared on import');
+  assert.equal(imp1.sheetsCount, 5);
+  assert.equal(imp1.exam.sheets[0].stats.finalGrade, 100);
+
+  // Import when matching roster exists locally -> preserves rosterId
+  const imp2 = store.importSingleExamPackage(fullPkg, sample.rosters);
+  assert.equal(imp2.exam.rosterId, bio.rosterId);
+  assert.notEqual(imp2.exam.id, imp1.exam.id);
+
+  // Import also accepts bare v2/v3 backup or single exam object, and rejects garbage
+  const impFromBackup = store.importSingleExamPackage(sample, []);
+  assert.ok(impFromBackup && impFromBackup.exam.examInfo.subject.includes('Biologi'));
+  assert.equal(store.importSingleExamPackage(null), null);
+  assert.equal(store.importSingleExamPackage({ format: 'bad' }), null);
+});

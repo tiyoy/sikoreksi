@@ -749,3 +749,38 @@ test('v3 Phase 2 review regression: remedialDetails aligns weakTps accurately wh
     'Duplicate sheet.id must not merge or overwrite another student weakTps in remedialDetails'
   );
 });
+
+test('v3 Phase 3: cleanTpTag trims trailing space after 80-char slice and computeDiscrimination never emits -0', () => {
+  const padded = 'A'.repeat(79) + ' B';
+  const cleaned = scoring.cleanTpTag(padded);
+  assert.equal(cleaned.length, 79, 'Trailing space at 80-char boundary must be trimmed');
+  assert.equal(cleaned.endsWith(' '), false);
+
+  // Construct PGK partial scores where upperMean - lowerMean is in (-0.005, 0) -> must normalize -0 to 0
+  // N = 400 -> groupSize = 108; let upper have 107/108 with 0.5 and 1/108 with 0.0 -> diff = -0.5/108 = -0.00463 -> toFixed(2) = '-0.00'
+  const key = {
+    kktp: 75,
+    pgKompleksOptionsCount: 4,
+    pgKompleksScoring: 'partial',
+    pgKeys: [],
+    pgKompleksKeys: [{ num: 1, keys: ['A', 'C'], weight: 2 }],
+    benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: []
+  };
+  const sheets = [];
+  for (let i = 0; i < 400; i++) {
+    // Upper 108: index 0..106 get 0.5 (['A']), index 107 gets 0 ([]) -> upperMean = 53.5 / 108 = 0.49537
+    // Lower 108: index 292..399 all get 0.5 (['A']) -> lowerMean = 54 / 108 = 0.50000
+    // upperMean - lowerMean = -0.004629 -> Number((-0.004629).toFixed(2)) === -0 without normalization!
+    const ans = i === 107 ? [] : ['A'];
+    sheets.push({
+      id: `n${i}`,
+      verified: true,
+      studentName: `S${String(i).padStart(3, '0')}`,
+      pgKompleksAnswers: [ans],
+      stats: { finalGrade: 100 - i * 0.1, totalScore: 100 - i * 0.1 }
+    });
+  }
+  const res = scoring.computeItemAnalysis(sheets, key);
+  assert.equal(res.items[0].discrimination, 0);
+  assert.equal(Object.is(res.items[0].discrimination, -0), false, 'Discrimination index must never be negative zero (-0)');
+});
