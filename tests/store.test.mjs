@@ -269,3 +269,63 @@ test('v3 review regression: parseRosterText handles leading blank lines & quoted
   assert.equal(missing.length, 1, '3-digit studentNumber on already-matched student must not hide missing student #6');
   assert.equal(missing[0].absen, 6);
 });
+
+test('v3 Phase 2: tpTag persists and normalizes across all 6 question types, legacy backups, Packet B, and sample state', () => {
+  const longTag = '  TP   1 - ' + 'A'.repeat(100) + '  ';
+  const rawV3 = {
+    schemaVersion: 3,
+    activeExamId: 'ex_tp',
+    rosters: [],
+    exams: [
+      {
+        id: 'ex_tp',
+        examInfo: { school: 'SMAN 1', teacher: 'Guru', subject: 'IPA', className: 'X-1' },
+        answerKey: {
+          kktp: 75,
+          packetMode: 'ab',
+          optionsCount: 4,
+          pgKompleksOptionsCount: 5,
+          menjodohkanOptionsCount: 5,
+          pgKeys: [{ num: 1, key: 'A', weight: 2, tpTag: longTag }, { num: 2, key: 'B', weight: 2, tpTag: '   ' }],
+          pgKompleksKeys: [{ num: 1, keys: ['A', 'C'], weight: 4, tpTag: '  TP 2   -  Kompleks ' }],
+          benarSalahKeys: [{ num: 1, key: 'B', weight: 2, tpTag: 'TP 3 - BS' }],
+          menjodohkanKeys: [{ num: 1, key: 'C', weight: 2, tpTag: 'TP 4 - Jodoh' }],
+          isianSingkatKeys: [{ num: 1, key: 'Klorofil', weight: 3, tpTag: 'TP 5 - Isian' }],
+          essayKeys: [{ num: 1, rubric: 'Rubrik', maxScore: 10, boxHeight: 4, tpTag: 'TP 6 - Essay' }],
+          packetB: {
+            pgKeys: [{ num: 1, key: 'D', weight: 2 }, { num: 2, key: 'C', weight: 2 }]
+          }
+        },
+        sheets: []
+      }
+    ]
+  };
+
+  const norm = store.validateAndNormalizeState(rawV3);
+  assert.ok(norm);
+  assert.equal(norm.schemaVersion, 3);
+  const k = norm.exams[0].answerKey;
+  assert.equal(k.pgKeys[0].tpTag.length, 80);
+  assert.ok(k.pgKeys[0].tpTag.startsWith('TP 1 - A'));
+  assert.equal(k.pgKeys[1].tpTag, '');
+  assert.equal(k.pgKompleksKeys[0].tpTag, 'TP 2 - Kompleks');
+  assert.equal(k.benarSalahKeys[0].tpTag, 'TP 3 - BS');
+  assert.equal(k.menjodohkanKeys[0].tpTag, 'TP 4 - Jodoh');
+  assert.equal(k.isianSingkatKeys[0].tpTag, 'TP 5 - Isian');
+  assert.equal(k.essayKeys[0].tpTag, 'TP 6 - Essay');
+  // Packet B inherits base tpTag
+  assert.equal(k.packetB.pgKeys[0].tpTag, k.pgKeys[0].tpTag);
+  assert.equal(k.packetB.essayKeys[0].tpTag, 'TP 6 - Essay');
+
+  // Default state initializes empty tpTag
+  const def = store.createDefaultState();
+  assert.equal(def.exams[0].answerKey.pgKeys[0].tpTag, '');
+  assert.equal(def.exams[0].answerKey.essayKeys[0].tpTag, '');
+
+  // Sample state seeds realistic TP tags on both bioExam and akmDraft
+  const sample = store.createSampleState();
+  assert.ok(sample.exams[0].answerKey.pgKeys.some(x => x.tpTag && x.tpTag.length > 0), 'bioExam PG should have sample tpTag');
+  assert.ok(sample.exams[0].answerKey.essayKeys[0].tpTag.length > 0, 'bioExam Essay should have sample tpTag');
+  assert.ok(sample.exams[1].answerKey.pgKompleksKeys[0].tpTag.length > 0, 'akmDraft PGK should have sample tpTag');
+  assert.equal(sample.exams[1].answerKey.packetB.pgKeys[0].tpTag, sample.exams[1].answerKey.pgKeys[0].tpTag);
+});

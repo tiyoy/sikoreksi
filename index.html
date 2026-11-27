@@ -718,6 +718,28 @@
                 </button>
               </div>
 
+              <!-- Dynamic TP/KD Tagging Range Bar (Option C: free-text + range + auto-normalization) -->
+              <datalist id="tp-tag-datalist"></datalist>
+              <div id="tp-range-bar" class="tp-range-bar">
+                <div class="tp-range-head">
+                  <strong style="font-size: 0.82rem; color: var(--navy-900);">Tetapkan Tag TP/KD Cepat (<span id="tp-range-active-type">PG</span>)</strong>
+                  <span class="section-subtitle" style="margin: 0; font-size: 0.74rem;">Opsional — dipakai untuk rekap ketuntasan &amp; remedial spesifik TP/KD</span>
+                </div>
+                <div class="tp-range-controls">
+                  <label class="tp-range-num-wrap">
+                    <span>No</span>
+                    <input type="number" id="tp-range-from" class="field-input tabular" min="1" value="1" aria-label="Nomor awal rentang TP/KD" />
+                  </label>
+                  <label class="tp-range-num-wrap">
+                    <span>s.d.</span>
+                    <input type="number" id="tp-range-to" class="field-input tabular" min="1" value="5" aria-label="Nomor akhir rentang TP/KD" />
+                  </label>
+                  <input type="text" id="tp-range-label" class="field-input tp-range-label-input" list="tp-tag-datalist" maxlength="80" placeholder="Contoh: TP 1 - Fotosintesis / KD 3.4" aria-label="Label TP/KD untuk rentang soal" />
+                  <button type="button" id="btn-apply-tp-range" class="btn btn-navy btn-sm">Terapkan</button>
+                  <button type="button" id="btn-clear-tp-range" class="btn btn-secondary btn-sm">Hapus Tag</button>
+                </div>
+              </div>
+
               <!-- Panel 1: PG -->
               <div id="panel-type-pg" class="qtype-panel" style="margin-top: 14px;">
                 <div class="card-head">
@@ -956,6 +978,13 @@
               <button type="button" id="btn-rev-next" class="icon-btn icon-btn-light" aria-label="Siswa berikutnya" data-icon="chevronRight"></button>
             </div>
           </div>
+          <div class="review-queue-subbar">
+            <label class="checkbox-row" style="min-height: 44px;">
+              <input type="checkbox" id="rev-filter-unverified" />
+              <span>Hanya tampilkan siswa belum diverifikasi</span>
+            </label>
+            <span id="rev-unverified-counter" class="badge badge-amber tabular">0 belum diverifikasi</span>
+          </div>
         </div>
 
         <div id="review-workspace" class="review-layout hidden">
@@ -1030,6 +1059,38 @@
               </div>
             </div>
 
+            <!-- Fast Review Mode Bar -->
+            <div id="rev-fast-bar" class="fast-review-bar">
+              <div class="btn-row">
+                <button type="button" id="btn-rev-filter-flagged" class="btn btn-secondary btn-sm" aria-pressed="false">
+                  <span data-icon="alert" data-icon-class="icon-sm"></span>
+                  Perlu Perhatian (<span id="rev-flagged-count" class="tabular">0</span>)
+                </button>
+                <button type="button" id="btn-rev-jump-flagged" class="btn btn-navy btn-sm">
+                  Soal Ragu Berikutnya (N)
+                </button>
+              </div>
+              <button type="button" id="btn-rev-shortcuts-help" class="btn btn-ghost btn-sm" aria-expanded="false">
+                <span data-icon="keyboard" data-icon-class="icon-sm"></span> Pintasan (?)
+              </button>
+            </div>
+
+            <div id="rev-shortcuts-panel" class="shortcuts-panel hidden" role="region" aria-label="Panduan Pintasan Keyboard">
+              <div class="shortcuts-grid">
+                <div><kbd class="kbd-key">Ctrl</kbd>+<kbd class="kbd-key">Enter</kbd> Verifikasi &amp; Lanjut</div>
+                <div><kbd class="kbd-key">[</kbd> / <kbd class="kbd-key">]</kbd> Siswa sebelumnya / berikutnya</div>
+                <div><kbd class="kbd-key">F</kbd> Filter Perlu Perhatian</div>
+                <div><kbd class="kbd-key">N</kbd> Lompat ke soal ragu berikutnya</div>
+                <div><kbd class="kbd-key">A</kbd>–<kbd class="kbd-key">H</kbd> / <kbd class="kbd-key">1</kbd>–<kbd class="kbd-key">5</kbd> / <kbd class="kbd-key">B</kbd>,<kbd class="kbd-key">S</kbd> Isi kartu soal aktif</div>
+                <div><kbd class="kbd-key">0</kbd> / <kbd class="kbd-key">Backspace</kbd> Kosongkan jawaban aktif</div>
+              </div>
+            </div>
+
+            <div id="rev-flagged-empty-note" class="fast-review-ok-banner hidden">
+              <strong><span data-icon="checkCircle" data-icon-class="icon-sm"></span> Semua soal objektif terbaca jelas!</strong>
+              <span>Tidak ada soal ragu, kosong, atau ganda pada lembar ini — silakan verifikasi &amp; lanjut.</span>
+            </div>
+
             <!-- 1. PG -->
             <div id="rev-pg-section" class="card">
               <div class="card-head card-head-divider">
@@ -1088,9 +1149,14 @@
                   <strong id="rev-live-grade">0.0</strong>
                 </div>
               </div>
-              <button type="button" id="btn-verify-student" class="btn btn-primary">
-                <span data-icon="checkDouble"></span> Verifikasi &amp; Simpan Nilai Resmi
-              </button>
+              <div class="btn-row">
+                <button type="button" id="btn-verify-student" class="btn btn-secondary">
+                  Verifikasi Saja
+                </button>
+                <button type="button" id="btn-verify-next-student" class="btn btn-primary">
+                  <span data-icon="checkDouble"></span> Verifikasi &amp; Lanjut (Ctrl+Enter)
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1168,8 +1234,17 @@
       <!-- ========================================== -->
       <section id="tab-analisis-soal" class="tab-section hidden">
         <div class="card">
-          <h2 class="section-title"><span data-icon="analysis"></span> 7. Analisis Butir Soal &amp; Rekomendasi Pembelajaran</h2>
-          <p class="section-subtitle">Evaluasi tingkat kesukaran setiap butir soal objektif (PG, PG Kompleks, B/S, Menjodohkan) serta daftar siswa remedial dan pengayaan.</p>
+          <div class="card-head">
+            <div>
+              <h2 class="section-title"><span data-icon="analysis"></span> 7. Analisis Butir Soal, Psikometri &amp; Rekomendasi</h2>
+              <p class="section-subtitle">Evaluasi tingkat kesukaran, daya pembeda (27% atas vs bawah), efektivitas pengecoh opsi, ketuntasan per TP/KD, serta daftar siswa remedial &amp; pengayaan.</p>
+            </div>
+            <div id="analysis-packet-filter-bar" class="analysis-packet-bar hidden" role="group" aria-label="Filter Paket Analisis">
+              <button type="button" class="packet-pill-btn is-active" data-analysis-packet="ALL" aria-pressed="true">Semua Paket</button>
+              <button type="button" class="packet-pill-btn" data-analysis-packet="A" aria-pressed="false">Paket A</button>
+              <button type="button" class="packet-pill-btn" data-analysis-packet="B" aria-pressed="false">Paket B</button>
+            </div>
+          </div>
 
           <div class="highlight-grid">
             <div class="highlight-card highlight-easy">
@@ -1189,21 +1264,52 @@
               </div>
               <span class="upload-tile-icon" style="background: var(--rose-600); color: #fff;" data-icon="alert" data-icon-class="icon-lg"></span>
             </div>
+
+            <div class="highlight-card highlight-amber">
+              <div>
+                <span class="badge badge-amber">Perlu Revisi (D &lt; 0,20)</span>
+                <div class="highlight-num" style="color: var(--amber-800);" id="analysis-revision-count">-</div>
+                <p class="section-subtitle" id="analysis-revision-desc">Butuh minimal 4 siswa terverifikasi</p>
+              </div>
+              <span class="upload-tile-icon" style="background: var(--amber-500); color: var(--navy-900);" data-icon="pen" data-icon-class="icon-lg"></span>
+            </div>
+
+            <div class="highlight-card highlight-blue">
+              <div>
+                <span class="badge badge-blue">TP / KD Terlemah</span>
+                <div class="highlight-num" style="color: var(--navy-900); font-size: 1.15rem;" id="analysis-weakest-tp">-</div>
+                <p class="section-subtitle" id="analysis-weakest-tp-desc">Tambahkan tag TP/KD di editor kunci</p>
+              </div>
+              <span class="upload-tile-icon" style="background: var(--navy-800); color: #fff;" data-icon="clipboard" data-icon-class="icon-lg"></span>
+            </div>
+          </div>
+
+          <div id="tp-mastery-section" class="tp-mastery-section hidden">
+            <div class="card-head" style="margin-bottom: 10px;">
+              <div>
+                <h3 class="sub-title"><span data-icon="clipboard" style="color: var(--emerald-600);"></span> Ketuntasan Kelas per TP / KD (6 Tipe Soal)</h3>
+                <p class="section-subtitle">Dikelompokkan otomatis dari tag TP/KD pada seluruh butir soal yang ditandai.</p>
+              </div>
+            </div>
+            <div id="tp-mastery-list" class="tp-mastery-grid"></div>
           </div>
 
           <div style="margin-top: 18px;">
-            <h3 class="sub-title" style="margin-bottom: 10px;">Rincian Analisis Butir Soal Objektif</h3>
+            <h3 class="sub-title" style="margin-bottom: 10px;">Rincian Analisis Butir, Daya Pembeda &amp; Pengecoh</h3>
             <div class="table-scroll">
               <table class="data-table data-table-light tabular">
                 <thead>
                   <tr>
                     <th>Butir Soal</th>
+                    <th>TP / KD</th>
                     <th>Kunci</th>
-                    <th class="text-center">Jml Benar</th>
-                    <th class="text-center">Jml Salah</th>
+                    <th class="text-center">Benar</th>
+                    <th class="text-center">Salah</th>
                     <th class="text-center">% Benar</th>
                     <th class="text-center">% Salah</th>
-                    <th>Kategori Kesukaran</th>
+                    <th>Kesukaran</th>
+                    <th>Daya Pembeda (D)</th>
+                    <th>Distribusi Pengecoh</th>
                   </tr>
                 </thead>
                 <tbody id="item-analysis-body"></tbody>

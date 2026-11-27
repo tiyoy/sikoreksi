@@ -493,22 +493,79 @@
     }
 
     if (type === 'analisis-soal') {
-      const analysis = scoring.computeItemAnalysis(sheets, answerKey);
-      const itemRows = analysis.items.length
-        ? analysis.items.map(it => `
-            <tr>
-              <td class="text-center"><strong>${escapeHtml(it.typeLabel || `Soal #${it.num}`)}</strong></td>
-              <td class="text-center"><strong>${escapeHtml(it.key)}</strong></td>
-              <td class="text-center">${it.correctCount}</td>
-              <td class="text-center">${it.wrongCount}</td>
-              <td class="text-center"><strong>${it.pctCorrect}%</strong></td>
-              <td class="text-center">${escapeHtml(it.difficulty)}</td>
-            </tr>
-          `).join('')
-        : `<tr><td colspan="6" class="text-center text-muted">Belum ada data analisis butir soal.</td></tr>`;
+      const packetFilter = (opts.packetFilter === 'A' || opts.packetFilter === 'B') ? opts.packetFilter : 'ALL';
+      const analysis = scoring.computeItemAnalysis(sheets, answerKey, { packetFilter });
+      const activePktNote = (isMultiPacket && analysis.packetFilter !== 'ALL')
+        ? ` — Filter Paket ${escapeHtml(analysis.packetFilter)} (${analysis.sampleSize} siswa)`
+        : '';
 
-      const remedialNames = analysis.remedialStudents.length
-        ? analysis.remedialStudents.map(s => `${escapeHtml(s.studentName)} (${Number(s.stats.finalGrade).toFixed(1)})`).join(', ')
+      const formatDistractorText = (dist) => {
+        if (!dist) return '-';
+        if (dist.mixedPacketKeys) return 'Filter Paket A/B';
+        const parts = (dist.options || []).map(o => `${escapeHtml(o.opt)}:${o.pct}%${o.isKey ? '*' : (o.status === 'misleading' ? '!' : '')}`);
+        if (dist.emptyCount > 0) parts.push(`Kos:${dist.emptyPct}%`);
+        return parts.length ? parts.join(' ') : '-';
+      };
+
+      const itemRows = analysis.items.length
+        ? analysis.items.map(it => {
+            const discText = it.discrimination === null
+              ? escapeHtml(it.discriminationLabel || 'Sampel < 4')
+              : `${Number(it.discrimination).toFixed(2)} (${escapeHtml(it.discriminationLabel)}${it.discriminationInverted ? ' · Terbalik' : ''})`;
+            return `
+              <tr>
+                <td class="text-center"><strong>${escapeHtml(it.typeLabel || `Soal #${it.num}`)}</strong></td>
+                <td>${it.tpTag ? escapeHtml(it.tpTag) : '-'}</td>
+                <td class="text-center"><strong>${escapeHtml(it.key)}</strong></td>
+                <td class="text-center">${it.correctCount}</td>
+                <td class="text-center">${it.wrongCount}</td>
+                <td class="text-center"><strong>${it.pctCorrect}%</strong></td>
+                <td class="text-center">${escapeHtml(it.difficulty)}</td>
+                <td class="text-center">${discText}</td>
+                <td style="font-size: 9.5px;">${formatDistractorText(it.distractors)}</td>
+              </tr>
+            `;
+          }).join('')
+        : `<tr><td colspan="9" class="text-center text-muted">Belum ada data analisis butir soal.</td></tr>`;
+
+      const tpGroups = (analysis.tpMastery && Array.isArray(analysis.tpMastery.groups)) ? analysis.tpMastery.groups : [];
+      const tpSectionHtml = tpGroups.length > 0 ? `
+        <h3 class="report-section-title" style="margin-top: 14px;">Rekap Ketuntasan per TP / KD</h3>
+        <table class="report-table">
+          <thead>
+            <tr>
+              <th class="text-left">TP / KD</th>
+              <th class="text-left">Butir Soal</th>
+              <th>Rata-Rata Capaian</th>
+              <th>Tuntas KKTP</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tpGroups.map(g => `
+              <tr>
+                <td><strong>${escapeHtml(g.label)}</strong></td>
+                <td>${escapeHtml(g.itemLabels.join(', '))}</td>
+                <td class="text-center"><strong>${Number(g.avgPct).toFixed(1)}%</strong></td>
+                <td class="text-center">${g.passCount}/${analysis.sampleSize} (${g.passPct}%)</td>
+                <td class="text-center ${g.status === 'Tuntas Klasikal' ? 'text-pass' : 'text-fail'}"><strong>${escapeHtml(g.status)}</strong></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      ` : '';
+
+      const remedialDetails = Array.isArray(analysis.remedialDetails) ? analysis.remedialDetails : [];
+      const remedialNames = remedialDetails.length
+        ? remedialDetails.map(entry => {
+            const s = entry.sheet;
+            const base = `${escapeHtml(s.studentName)} (${Number(s.stats.finalGrade).toFixed(1)})`;
+            if (entry.weakTps && entry.weakTps.length > 0) {
+              const tpTxt = entry.weakTps.map(t => `${escapeHtml(t.label)} (${Number(t.pct).toFixed(0)}%)`).join(', ');
+              return `${base} — Perlu ulang: ${tpTxt}`;
+            }
+            return base;
+          }).join('; ')
         : 'Tidak ada siswa remedial.';
       const enrichmentNames = analysis.enrichmentStudents.length
         ? analysis.enrichmentStudents.map(s => `${escapeHtml(s.studentName)} (${Number(s.stats.finalGrade).toFixed(1)})`).join(', ')
@@ -517,20 +574,24 @@
       return `
         <div class="report-doc">
           ${headerHTML}
-          <h3 class="report-section-title">Laporan Analisis Butir Soal</h3>
+          <h3 class="report-section-title">Laporan Analisis Butir Soal${activePktNote}</h3>
           <table class="report-table">
             <thead>
               <tr>
                 <th>Butir Soal</th>
+                <th class="text-left">TP / KD</th>
                 <th>Kunci</th>
-                <th>Jml Benar</th>
-                <th>Jml Salah</th>
+                <th>Benar</th>
+                <th>Salah</th>
                 <th>% Benar</th>
-                <th>Tingkat Kesukaran</th>
+                <th>Kesukaran</th>
+                <th>Daya Pembeda (D)</th>
+                <th class="text-left">Distribusi Pengecoh</th>
               </tr>
             </thead>
             <tbody>${itemRows}</tbody>
           </table>
+          ${tpSectionHtml}
           <div class="report-rec-grid">
             <div class="report-rec-box">
               <strong>Program Remedial (&lt; KKTP ${escapeHtml(kktp)}):</strong>

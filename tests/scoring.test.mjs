@@ -482,3 +482,270 @@ test('validateExamDraft checks Packet B keys when packetMode is ab and marks err
   assert.equal(bErrors.length, 4);
   assert.ok(bErrors.every(e => e.message.startsWith('[Paket B] ')));
 });
+
+test('v3 Phase 2: computeItemAnalysis computes 27% Discrimination Index, classifications, and N < 4 guard', () => {
+  const key = {
+    kktp: 75,
+    optionsCount: 4,
+    pgKompleksOptionsCount: 4,
+    pgKompleksScoring: 'partial',
+    pgKeys: [
+      { num: 1, key: 'A', weight: 2, tpTag: 'TP 1' }, // perfect discriminator (D=1.0)
+      { num: 2, key: 'B', weight: 2, tpTag: 'TP 1' }, // moderate (D=0.5)
+      { num: 3, key: 'C', weight: 2, tpTag: 'TP 2' }, // flat (D=0.0 -> Jelek/Revisi)
+      { num: 4, key: 'D', weight: 2, tpTag: 'TP 2' }  // inverted (D=-0.5 -> Jelek/Revisi + inverted)
+    ],
+    pgKompleksKeys: [{ num: 1, keys: ['A', 'C'], weight: 4, tpTag: 'TP 2' }],
+    benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: []
+  };
+
+  // N = 3 (< 4) -> Sampel < 4
+  const smallSheets = [
+    { id: 's1', verified: true, studentName: 'A', pgAnswers: ['A', 'B', 'C', 'D'], pgKompleksAnswers: [['A', 'C']], stats: { finalGrade: 100, totalScore: 12 } },
+    { id: 's2', verified: true, studentName: 'B', pgAnswers: ['A', 'B', 'C', 'A'], pgKompleksAnswers: [['A']], stats: { finalGrade: 75, totalScore: 9 } },
+    { id: 's3', verified: true, studentName: 'C', pgAnswers: ['B', 'A', 'C', 'A'], pgKompleksAnswers: [[]], stats: { finalGrade: 16.7, totalScore: 2 } }
+  ];
+  const smallRes = scoring.computeItemAnalysis(smallSheets, key);
+  assert.equal(smallRes.items[0].discrimination, null);
+  assert.equal(smallRes.items[0].discriminationLabel, 'Sampel < 4');
+  assert.equal(smallRes.items[0].groupSize, 0);
+  assert.equal(smallRes.revisionItems.length, 0);
+
+  // N = 8 -> groupSize = Math.round(8 * 0.27) = 2 (top 2 vs bottom 2)
+  const sheets8 = [
+    { id: 'u1', verified: true, studentName: 'Top 1', pgAnswers: ['A', 'B', 'C', 'A'], pgKompleksAnswers: [['A', 'C']], stats: { finalGrade: 95, totalScore: 11 } },
+    { id: 'u2', verified: true, studentName: 'Top 2', pgAnswers: ['A', 'A', 'C', 'A'], pgKompleksAnswers: [['A', 'C']], stats: { finalGrade: 85, totalScore: 10 } },
+    { id: 'm1', verified: true, studentName: 'Mid 1', pgAnswers: ['A', 'B', 'C', 'D'], pgKompleksAnswers: [['A']], stats: { finalGrade: 70, totalScore: 8 } },
+    { id: 'm2', verified: true, studentName: 'Mid 2', pgAnswers: ['A', 'B', 'C', 'A'], pgKompleksAnswers: [['A']], stats: { finalGrade: 65, totalScore: 7 } },
+    { id: 'm3', verified: true, studentName: 'Mid 3', pgAnswers: ['B', 'B', 'C', 'A'], pgKompleksAnswers: [['A']], stats: { finalGrade: 55, totalScore: 6 } },
+    { id: 'm4', verified: true, studentName: 'Mid 4', pgAnswers: ['B', 'A', 'C', 'A'], pgKompleksAnswers: [[]], stats: { finalGrade: 45, totalScore: 5 } },
+    { id: 'l1', verified: true, studentName: 'Low 1', pgAnswers: ['B', 'A', 'C', 'D'], pgKompleksAnswers: [['A']], stats: { finalGrade: 30, totalScore: 3 } },
+    { id: 'l2', verified: true, studentName: 'Low 2', pgAnswers: ['C', 'A', 'C', 'A'], pgKompleksAnswers: [[]], stats: { finalGrade: 20, totalScore: 2 } }
+  ];
+  const res8 = scoring.computeItemAnalysis(sheets8, key);
+  assert.equal(res8.sampleSize, 8);
+  assert.equal(res8.items[0].groupSize, 2);
+  assert.equal(res8.items[0].discrimination, 1);
+  assert.equal(res8.items[0].discriminationLabel, 'Baik Sekali');
+  assert.equal(res8.items[0].upperPct, 100);
+  assert.equal(res8.items[0].lowerPct, 0);
+
+  assert.equal(res8.items[1].discrimination, 0.5);
+  assert.equal(res8.items[1].discriminationLabel, 'Baik Sekali');
+
+  assert.equal(res8.items[2].discrimination, 0);
+  assert.equal(res8.items[2].discriminationLabel, 'Jelek / Revisi');
+  assert.equal(res8.items[2].discriminationInverted, false);
+
+  assert.equal(res8.items[3].discrimination, -0.5);
+  assert.equal(res8.items[3].discriminationLabel, 'Jelek / Revisi');
+  assert.equal(res8.items[3].discriminationInverted, true);
+
+  // PGK partial credit discrimination: Upper=[1.0, 1.0]=1.0, Lower=[0.5, 0]=0.25 -> D = 0.75
+  assert.equal(res8.items[4].discrimination, 0.75);
+  assert.equal(res8.items[4].discriminationLabel, 'Baik Sekali');
+  assert.equal(res8.revisionItems.length, 2);
+
+  // Boundary classification helper checks
+  assert.equal(scoring.classifyDiscrimination(0.4), 'Baik Sekali');
+  assert.equal(scoring.classifyDiscrimination(0.33), 'Baik');
+  assert.equal(scoring.classifyDiscrimination(0.2), 'Cukup');
+  assert.equal(scoring.classifyDiscrimination(0.19), 'Jelek / Revisi');
+  assert.equal(scoring.classifyDiscrimination(null), 'Sampel < 4');
+});
+
+test('v3 Phase 2: Distractor Analysis detects key, effective, non-functional, misleading, and guards Multi-Packet A/B', () => {
+  // 20 students answering PG #1 (key 'A'): A=6 (30%), B=10 (50% misleading > key), C=3 (15% effective), D=0 (0% non-functional), Empty=1 (5%)
+  const pgKey = {
+    kktp: 75,
+    optionsCount: 4,
+    pgKeys: [{ num: 1, key: 'A', weight: 2 }],
+    pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: []
+  };
+  const answers = [
+    ...Array(6).fill('A'),
+    ...Array(10).fill('B'),
+    ...Array(3).fill('C'),
+    ''
+  ];
+  const sheets = answers.map((ans, i) => ({
+    id: `s${i}`, verified: true, studentName: `Siswa ${i}`, pgAnswers: [ans], stats: { finalGrade: ans === 'A' ? 100 : 0, totalScore: ans === 'A' ? 2 : 0 }
+  }));
+
+  const res = scoring.computeItemAnalysis(sheets, pgKey);
+  const d = res.items[0].distractors;
+  assert.equal(d.mixedPacketKeys, false);
+  assert.equal(d.emptyCount, 1);
+  assert.equal(d.emptyPct, 5);
+  const byOpt = Object.fromEntries(d.options.map(o => [o.opt, o]));
+  assert.equal(byOpt.A.status, 'key');
+  assert.equal(byOpt.A.pct, 30);
+  assert.equal(byOpt.B.status, 'misleading');
+  assert.equal(byOpt.B.pct, 50);
+  assert.equal(byOpt.C.status, 'effective');
+  assert.equal(byOpt.C.pct, 15);
+  assert.equal(byOpt.D.status, 'non-functional');
+  assert.equal(byOpt.D.pct, 0);
+  assert.deepEqual(d.misleadingOpts, ['B']);
+  assert.deepEqual(d.nonFunctionalOpts, ['D']);
+  assert.equal(d.effectiveCount, 1);
+
+  // Multi-packet A/B guard
+  const abKey = {
+    kktp: 75,
+    packetMode: 'ab',
+    optionsCount: 4,
+    pgKeys: [{ num: 1, key: 'A', weight: 2 }],
+    pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: [],
+    packetB: {
+      pgKeys: [{ num: 1, key: 'D', weight: 2 }],
+      pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: []
+    }
+  };
+  const abSheets = [
+    { id: 'a1', verified: true, packet: 'A', studentName: 'Ani', pgAnswers: ['A'], stats: { finalGrade: 100 } },
+    { id: 'a2', verified: true, packet: 'A', studentName: 'Budi', pgAnswers: ['B'], stats: { finalGrade: 0 } }
+  ];
+  const allRes = scoring.computeItemAnalysis(abSheets, abKey, { packetFilter: 'ALL' });
+  assert.equal(allRes.items[0].distractors.mixedPacketKeys, true);
+  assert.equal(allRes.items[0].distractors.options.length, 0);
+
+  const pktARes = scoring.computeItemAnalysis(abSheets, abKey, { packetFilter: 'A' });
+  assert.equal(pktARes.packetFilter, 'A');
+  assert.equal(pktARes.items[0].distractors.mixedPacketKeys, false);
+  assert.equal(pktARes.items[0].key, 'A');
+  assert.equal(pktARes.items[0].distractors.options.find(o => o.opt === 'A').status, 'key');
+
+  // Filtering Packet B when 0 Packet B sheets exist -> clean empty, zero NaN
+  const pktBRes = scoring.computeItemAnalysis(abSheets, abKey, { packetFilter: 'B' });
+  assert.equal(pktBRes.sampleSize, 0);
+  assert.equal(pktBRes.items.length, 0);
+  assert.equal(pktBRes.tpMastery.groups.length, 0);
+  assert.equal(pktBRes.remedialDetails.length, 0);
+});
+
+test('v3 Phase 2: TP/KD Mastery groups case-insensitively across all 6 types, maps remedial weakTps, and works on Essay-only exams', () => {
+  const key = {
+    kktp: 75,
+    optionsCount: 4,
+    pgKompleksOptionsCount: 4,
+    pgKompleksScoring: 'partial',
+    menjodohkanOptionsCount: 4,
+    pgKeys: [
+      { num: 1, key: 'A', weight: 2, tpTag: '  TP 1 - Fotosintesis ' },
+      { num: 2, key: 'B', weight: 2, tpTag: '   ' } // untagged
+    ],
+    pgKompleksKeys: [{ num: 1, keys: ['A', 'C'], weight: 4, tpTag: 'tp 1 -  fotosintesis' }],
+    benarSalahKeys: [{ num: 1, key: 'B', weight: 2, tpTag: 'TP 2 - Ekosistem' }],
+    menjodohkanKeys: [],
+    isianSingkatKeys: [{ num: 1, key: 'Klorofil', weight: 2, tpTag: 'TP 1 - Fotosintesis' }],
+    essayKeys: [{ num: 1, rubric: 'Ekosistem', maxScore: 8, boxHeight: 4, tpTag: 'TP 2 - Ekosistem' }]
+  };
+
+  // TP 1 max = 2 + 4 + 2 = 8; TP 2 max = 2 + 8 = 10; Total max = 20
+  const sPass = {
+    id: 'sp', verified: true, studentName: 'Rina',
+    pgAnswers: ['A', 'B'], pgKompleksAnswers: [['A', 'C']], benarSalahAnswers: ['B'],
+    isianSingkatScores: [2], essayScores: [8]
+  };
+  const sRem = {
+    id: 'sr', verified: true, studentName: 'Eko',
+    pgAnswers: ['A', 'B'], pgKompleksAnswers: [['A', 'C']], benarSalahAnswers: ['S'],
+    isianSingkatScores: [2], essayScores: [2]
+  };
+  scoring.recalculateSheetScore(sPass, key); // 100
+  scoring.recalculateSheetScore(sRem, key);  // TP1 = 8/8 (100%), TP2 = 2/10 (20%), finalGrade = 60
+
+  const res = scoring.computeItemAnalysis([sPass, sRem], key);
+  assert.equal(res.tpMastery.groups.length, 2, 'Casing/spacing variants must merge into one TP group, blank ignored');
+  const tp1 = res.tpMastery.groups.find(g => g.tagKey === 'tp 1 - fotosintesis');
+  const tp2 = res.tpMastery.groups.find(g => g.tagKey === 'tp 2 - ekosistem');
+  assert.equal(tp1.label, 'TP 1 - Fotosintesis');
+  assert.deepEqual(tp1.itemLabels, ['PG #1', 'PGK #1', 'Isian #1']);
+  assert.equal(tp1.avgPct, 100);
+  assert.equal(tp1.passPct, 100);
+  assert.equal(tp1.status, 'Tuntas Klasikal');
+
+  assert.equal(tp2.avgPct, 60);
+  assert.equal(tp2.passPct, 50);
+  assert.equal(tp2.status, 'Perlu Penguatan');
+  assert.equal(res.tpMastery.weakestTp.tagKey, 'tp 2 - ekosistem');
+
+  assert.equal(res.remedialDetails.length, 1);
+  assert.equal(res.remedialDetails[0].sheet.id, 'sr');
+  assert.equal(res.remedialDetails[0].weakTps.length, 1);
+  assert.equal(res.remedialDetails[0].weakTps[0].label, 'TP 2 - Ekosistem');
+  assert.equal(res.remedialDetails[0].weakTps[0].pct, 20);
+
+  // Essay/Isian-only exam (totalObjectiveItems === 0) must still compute tpMastery & remedialDetails
+  const essayOnlyKey = {
+    kktp: 70,
+    pgKeys: [], pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [],
+    isianSingkatKeys: [{ num: 1, key: 'Air', weight: 5, tpTag: 'TP Essay' }],
+    essayKeys: [{ num: 1, rubric: 'Uraian', maxScore: 5, boxHeight: 4, tpTag: 'TP Essay' }]
+  };
+  const eSheet = { id: 'es1', verified: true, studentName: 'Tono', isianSingkatScores: [2], essayScores: [2] };
+  scoring.recalculateSheetScore(eSheet, essayOnlyKey); // 40%
+  const essayOnlyRes = scoring.computeItemAnalysis([eSheet], essayOnlyKey);
+  assert.equal(essayOnlyRes.items.length, 0);
+  assert.equal(essayOnlyRes.tpMastery.groups.length, 1);
+  assert.equal(essayOnlyRes.tpMastery.groups[0].avgPct, 40);
+  assert.equal(essayOnlyRes.remedialDetails.length, 1);
+  assert.equal(essayOnlyRes.remedialDetails[0].weakTps[0].label, 'TP Essay');
+});
+
+test('v3 Phase 2 review regression: remedialDetails aligns weakTps accurately when sheets omit or duplicate sheet.id', () => {
+  const key = {
+    kktp: 75,
+    optionsCount: 4,
+    pgKeys: [
+      { num: 1, key: 'A', weight: 5, tpTag: 'TP 1 - Dasar' },
+      { num: 2, key: 'B', weight: 5, tpTag: 'TP 2 - Lanjut' }
+    ],
+    pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: [
+      { num: 1, rubric: 'Rubrik', maxScore: 10, boxHeight: 4, tpTag: 'TP 1 - Dasar' }
+    ]
+  };
+
+  // No sheet.id on either sheet:
+  // verified[0] passes overall (80 >= 75) but fails TP 2 (0%);
+  // verified[1] fails overall (25 < 75) by failing TP 1 (0%) while passing TP 2 (100%)!
+  const sPassNoId = {
+    verified: true, studentName: 'Lulus Tanpa ID',
+    pgAnswers: ['A', 'C'], essayScores: [10],
+    stats: { finalGrade: 75, totalScore: 15 }
+  };
+  const sFailNoId = {
+    verified: true, studentName: 'Remedial Tanpa ID',
+    pgAnswers: ['D', 'B'], essayScores: [0],
+    stats: { finalGrade: 25, totalScore: 5 }
+  };
+
+  const resNoId = scoring.computeItemAnalysis([sPassNoId, sFailNoId], key);
+  assert.equal(resNoId.remedialDetails.length, 1);
+  assert.equal(resNoId.remedialDetails[0].sheet.studentName, 'Remedial Tanpa ID');
+  assert.deepEqual(
+    resNoId.remedialDetails[0].weakTps.map(t => t.label),
+    ['TP 1 - Dasar'],
+    'Remedial student without sheet.id must receive its own weak TP (TP 1), not verified[0] weak TP (TP 2)'
+  );
+
+  // Duplicate sheet.id across two verified sheets
+  const sDupPass = {
+    id: 'dup_id', verified: true, studentName: 'Dup Pass',
+    pgAnswers: ['A', 'C'], essayScores: [10],
+    stats: { finalGrade: 75, totalScore: 15 }
+  };
+  const sDupFail = {
+    id: 'dup_id', verified: true, studentName: 'Dup Fail',
+    pgAnswers: ['D', 'B'], essayScores: [0],
+    stats: { finalGrade: 25, totalScore: 5 }
+  };
+  const resDup = scoring.computeItemAnalysis([sDupPass, sDupFail], key);
+  assert.equal(resDup.remedialDetails.length, 1);
+  assert.deepEqual(
+    resDup.remedialDetails[0].weakTps.map(t => t.label),
+    ['TP 1 - Dasar'],
+    'Duplicate sheet.id must not merge or overwrite another student weakTps in remedialDetails'
+  );
+});

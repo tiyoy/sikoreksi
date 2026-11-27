@@ -2575,6 +2575,314 @@ img {
 }
 
 /* =========================================================
+   V3 PHASE 2: TP/KD TAGGING, PSYCHOMETRICS & FAST REVIEW
+   ========================================================= */
+
+.tp-range-bar {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--slate-50);
+  border: 1px solid var(--slate-200);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tp-range-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tp-range-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tp-range-num-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--slate-600);
+}
+
+.tp-range-num-wrap .field-input {
+  width: 68px;
+  min-height: 44px;
+  padding: 6px 8px;
+  text-align: center;
+}
+
+.tp-range-label-input {
+  flex: 1 1 200px;
+  min-height: 44px;
+}
+
+.pg-key-row {
+  flex-wrap: wrap;
+}
+
+.tp-tag-inline-wrap {
+  flex: 1 0 100%;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--slate-200);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tp-tag-inline-wrap span {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--slate-500);
+  white-space: nowrap;
+}
+
+.tp-tag-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 9px;
+  border: 1px solid var(--slate-200);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  font-size: 0.78rem;
+  color: var(--navy-900);
+}
+
+.tp-tag-input:focus {
+  outline: none;
+  border-color: var(--emerald-500);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16);
+}
+
+.analysis-packet-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.highlight-amber {
+  background: var(--amber-50);
+  border-color: var(--amber-200);
+}
+
+.highlight-blue {
+  background: var(--navy-50);
+  border-color: var(--navy-200);
+}
+
+.tp-mastery-section {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--slate-200);
+  background: var(--slate-50);
+}
+
+.tp-mastery-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.tp-mastery-card {
+  background: #ffffff;
+  border: 1px solid var(--slate-200);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tp-mastery-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tp-progress-track {
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--slate-200);
+  overflow: hidden;
+}
+
+.tp-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--emerald-600);
+}
+
+.tp-progress-fill.is-warn {
+  background: var(--amber-500);
+}
+
+.tp-progress-fill.is-low {
+  background: var(--rose-600);
+}
+
+.dist-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 170px;
+}
+
+.dist-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  font-weight: 700;
+  border: 1px solid var(--slate-200);
+  background: #ffffff;
+  color: var(--slate-700);
+}
+
+.dist-pill-key {
+  background: var(--emerald-100);
+  border-color: var(--emerald-400);
+  color: var(--emerald-900);
+}
+
+.dist-pill-ok {
+  background: var(--blue-50);
+  border-color: var(--blue-200);
+  color: var(--blue-800);
+}
+
+.dist-pill-warn {
+  background: var(--slate-100);
+  border-color: var(--slate-300);
+  color: var(--slate-500);
+}
+
+.dist-pill-bad {
+  background: var(--rose-100);
+  border-color: var(--rose-400);
+  color: var(--rose-900);
+}
+
+.dist-pill-empty {
+  background: var(--amber-50);
+  border-color: var(--amber-300);
+  color: var(--amber-900);
+}
+
+.remedial-student-block {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  border: 1px solid var(--rose-200);
+}
+
+.remedial-tp-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.remedial-tp-subchip {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: var(--amber-100);
+  color: var(--amber-900);
+}
+
+.review-queue-subbar {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--slate-100);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fast-review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--navy-50);
+  border: 1.5px solid var(--navy-200);
+}
+
+#btn-rev-filter-flagged[aria-pressed="true"] {
+  background: var(--amber-500);
+  border-color: var(--amber-600);
+  color: var(--navy-950);
+}
+
+.fast-review-ok-banner {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--emerald-50);
+  border: 1.5px solid var(--emerald-300);
+  color: var(--emerald-900);
+  font-size: 0.84rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.shortcuts-panel {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--navy-900);
+  color: #e2e8f0;
+  font-size: 0.78rem;
+}
+
+.shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px 14px;
+}
+
+.kbd-key {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.rev-pg-card.is-kbd-active {
+  outline: 3px solid var(--navy-800);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.28);
+}
+
+/* =========================================================
    RESPONSIVE BREAKPOINTS (MOBILE-FIRST PROGRESSIVE)
    ========================================================= */
 
@@ -2634,6 +2942,8 @@ img {
 
 @media (min-width: 1024px) {
   .kpi-grid { grid-template-columns: repeat(4, 1fr); }
+  .highlight-grid { grid-template-columns: repeat(4, 1fr); }
+  .tp-mastery-grid { grid-template-columns: repeat(2, 1fr); }
   .dashboard-lower { grid-template-columns: 2fr 1fr; }
   .form-grid { grid-template-columns: repeat(3, 1fr); }
   .pg-key-grid { grid-template-columns: repeat(2, 1fr); }

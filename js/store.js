@@ -61,6 +61,12 @@
     return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
   }
 
+  function cleanTpTag(raw) {
+    const sc = getScoring();
+    if (sc && typeof sc.cleanTpTag === 'function') return sc.cleanTpTag(raw);
+    return String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  }
+
   function createDefaultAnswerKey() {
     const pgCount = 10;
     const essayCount = 2;
@@ -83,7 +89,7 @@
       menjodohkanCount: 0,
       isianSingkatCount: 0,
       essayCount,
-      pgKeys: Array.from({ length: pgCount }, (_, i) => ({ num: i + 1, key: 'A', weight: 1 })),
+      pgKeys: Array.from({ length: pgCount }, (_, i) => ({ num: i + 1, key: 'A', weight: 1, tpTag: '' })),
       pgKompleksKeys: [],
       benarSalahKeys: [],
       menjodohkanKeys: [],
@@ -92,7 +98,8 @@
         num: i + 1,
         rubric: 'Tuliskan kata kunci jawaban atau kriteria penskoran.',
         maxScore: 10,
-        boxHeight: defaultEssayBoxHeight
+        boxHeight: defaultEssayBoxHeight,
+        tpTag: ''
       }))
     };
   }
@@ -404,12 +411,13 @@
         return {
           num: idx + 1,
           key: validPgOpts.includes(letter) ? letter : 'A',
-          weight: Number.isFinite(weight) && weight >= 0 ? weight : 1
+          weight: Number.isFinite(weight) && weight >= 0 ? weight : 1,
+          tpTag: cleanTpTag(k && k.tpTag)
         };
       });
     } else {
       const pgCount = clampInt(rawKey.pgCount, 0, 100, 0);
-      pgKeys = Array.from({ length: pgCount }, (_, i) => ({ num: i + 1, key: 'A', weight: 1 }));
+      pgKeys = Array.from({ length: pgCount }, (_, i) => ({ num: i + 1, key: 'A', weight: 1, tpTag: '' }));
     }
 
     const pgKompleksKeys = Array.isArray(rawKey.pgKompleksKeys)
@@ -421,7 +429,8 @@
           return {
             num: idx + 1,
             keys: arr,
-            weight: Number.isFinite(weight) && weight >= 0 ? weight : 2
+            weight: Number.isFinite(weight) && weight >= 0 ? weight : 2,
+            tpTag: cleanTpTag(k && k.tpTag)
           };
         })
       : [];
@@ -433,7 +442,8 @@
           return {
             num: idx + 1,
             key: val === 'S' ? 'S' : 'B',
-            weight: Number.isFinite(weight) && weight >= 0 ? weight : 1
+            weight: Number.isFinite(weight) && weight >= 0 ? weight : 1,
+            tpTag: cleanTpTag(k && k.tpTag)
           };
         })
       : [];
@@ -445,7 +455,8 @@
           return {
             num: idx + 1,
             key: validJodohOpts.includes(val) ? val : 'A',
-            weight: Number.isFinite(weight) && weight >= 0 ? weight : 1
+            weight: Number.isFinite(weight) && weight >= 0 ? weight : 1,
+            tpTag: cleanTpTag(k && k.tpTag)
           };
         })
       : [];
@@ -458,7 +469,8 @@
             key: String((k && k.key) || ''),
             weight: Number.isFinite(weight) && weight >= 0 ? weight : 2,
             rubric: String((k && k.rubric) || ''),
-            caseSensitive: Boolean(k && k.caseSensitive)
+            caseSensitive: Boolean(k && k.caseSensitive),
+            tpTag: cleanTpTag(k && k.tpTag)
           };
         })
       : [];
@@ -471,7 +483,8 @@
           num: idx + 1,
           rubric: String((e && e.rubric) || ''),
           maxScore: Number.isFinite(ms) && ms >= 0 ? Math.min(100, ms) : 10,
-          boxHeight: clampInt(e && e.boxHeight, 2, 15, defaultEssayBoxHeight)
+          boxHeight: clampInt(e && e.boxHeight, 2, 15, defaultEssayBoxHeight),
+          tpTag: cleanTpTag(e && e.tpTag)
         };
       });
     } else {
@@ -480,7 +493,8 @@
         num: i + 1,
         rubric: '',
         maxScore: 10,
-        boxHeight: defaultEssayBoxHeight
+        boxHeight: defaultEssayBoxHeight,
+        tpTag: ''
       }));
     }
 
@@ -494,7 +508,8 @@
           return {
             num: idx + 1,
             key: validPgOpts.includes(letter) ? letter : 'A',
-            weight: base.weight
+            weight: base.weight,
+            tpTag: base.tpTag
           };
         }),
         pgKompleksKeys: pgKompleksKeys.map((base, idx) => {
@@ -505,7 +520,8 @@
           return {
             num: idx + 1,
             keys: arr,
-            weight: base.weight
+            weight: base.weight,
+            tpTag: base.tpTag
           };
         }),
         benarSalahKeys: benarSalahKeys.map((base, idx) => {
@@ -514,7 +530,8 @@
           return {
             num: idx + 1,
             key: val === 'S' ? 'S' : 'B',
-            weight: base.weight
+            weight: base.weight,
+            tpTag: base.tpTag
           };
         }),
         menjodohkanKeys: menjodohkanKeys.map((base, idx) => {
@@ -523,7 +540,8 @@
           return {
             num: idx + 1,
             key: validJodohOpts.includes(val) ? val : 'A',
-            weight: base.weight
+            weight: base.weight,
+            tpTag: base.tpTag
           };
         }),
         isianSingkatKeys: isianSingkatKeys.map((base, idx) => {
@@ -533,7 +551,8 @@
             key: kb && typeof kb.key === 'string' ? kb.key : base.key,
             weight: base.weight,
             rubric: kb && typeof kb.rubric === 'string' ? kb.rubric : base.rubric,
-            caseSensitive: base.caseSensitive
+            caseSensitive: base.caseSensitive,
+            tpTag: base.tpTag
           };
         }),
         essayKeys: essayKeys.map((base, idx) => {
@@ -542,7 +561,8 @@
             num: idx + 1,
             rubric: kb && typeof kb.rubric === 'string' ? kb.rubric : base.rubric,
             maxScore: base.maxScore,
-            boxHeight: base.boxHeight
+            boxHeight: base.boxHeight,
+            tpTag: base.tpTag
           };
         })
       };
@@ -725,11 +745,11 @@
       isianSingkatCount: 0,
       essayCount: 1,
       pgKeys: [
-        { num: 1, key: 'A', weight: 2 },
-        { num: 2, key: 'C', weight: 2 },
-        { num: 3, key: 'B', weight: 2 },
-        { num: 4, key: 'E', weight: 2 },
-        { num: 5, key: 'D', weight: 2 }
+        { num: 1, key: 'A', weight: 2, tpTag: 'TP 1 - Struktur Pembuluh' },
+        { num: 2, key: 'C', weight: 2, tpTag: 'TP 1 - Struktur Pembuluh' },
+        { num: 3, key: 'B', weight: 2, tpTag: 'TP 2 - Mekanisme Sirkulasi' },
+        { num: 4, key: 'E', weight: 2, tpTag: 'TP 2 - Mekanisme Sirkulasi' },
+        { num: 5, key: 'D', weight: 2, tpTag: 'TP 2 - Mekanisme Sirkulasi' }
       ],
       pgKompleksKeys: [],
       benarSalahKeys: [],
@@ -740,7 +760,8 @@
           num: 1,
           rubric: 'Menjelaskan perbedaan pembuluh arteri (dinding tebal, mengalirkan darah keluar jantung) dan vena (dinding tipis, memiliki katup, menuju jantung).',
           maxScore: 10,
-          boxHeight: 5
+          boxHeight: 5,
+          tpTag: 'TP 1 - Struktur Pembuluh'
         }
       ]
     };
@@ -841,65 +862,65 @@
         isianSingkatCount: 2,
         essayCount: 2,
         pgKeys: [
-          { num: 1, key: 'A', weight: 2 },
-          { num: 2, key: 'C', weight: 2 },
-          { num: 3, key: 'B', weight: 2 },
-          { num: 4, key: 'D', weight: 2 },
-          { num: 5, key: 'A', weight: 2 }
+          { num: 1, key: 'A', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 2, key: 'C', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 3, key: 'B', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 4, key: 'D', weight: 2, tpTag: 'TP 2 - Ekosistem Air' },
+          { num: 5, key: 'A', weight: 2, tpTag: 'TP 2 - Ekosistem Air' }
         ],
         pgKompleksKeys: [
-          { num: 1, keys: ['A', 'C'], weight: 4 },
-          { num: 2, keys: ['B', 'D', 'E'], weight: 4 },
-          { num: 3, keys: ['A', 'D'], weight: 4 }
+          { num: 1, keys: ['A', 'C'], weight: 4, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 2, keys: ['B', 'D', 'E'], weight: 4, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 3, keys: ['A', 'D'], weight: 4, tpTag: 'TP 2 - Ekosistem Air' }
         ],
         benarSalahKeys: [
-          { num: 1, key: 'B', weight: 2 },
-          { num: 2, key: 'S', weight: 2 },
-          { num: 3, key: 'B', weight: 2 }
+          { num: 1, key: 'B', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 2, key: 'S', weight: 2, tpTag: 'TP 2 - Ekosistem Air' },
+          { num: 3, key: 'B', weight: 2, tpTag: 'TP 2 - Ekosistem Air' }
         ],
         menjodohkanKeys: [
-          { num: 1, key: 'C', weight: 2 },
-          { num: 2, key: 'A', weight: 2 },
-          { num: 3, key: 'E', weight: 2 }
+          { num: 1, key: 'C', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 2, key: 'A', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 3, key: 'E', weight: 2, tpTag: 'TP 2 - Ekosistem Air' }
         ],
         isianSingkatKeys: [
-          { num: 1, key: 'Fotosintesis', weight: 3, rubric: 'Proses pembentukan glukosa oleh tumbuhan.', caseSensitive: false },
-          { num: 2, key: 'Klorofil | Zat hijau daun', weight: 3, rubric: 'Pigmen penyerap cahaya matahari.', caseSensitive: false }
+          { num: 1, key: 'Fotosintesis', weight: 3, rubric: 'Proses pembentukan glukosa oleh tumbuhan.', caseSensitive: false, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 2, key: 'Klorofil | Zat hijau daun', weight: 3, rubric: 'Pigmen penyerap cahaya matahari.', caseSensitive: false, tpTag: 'TP 1 - Fotosintesis' }
         ],
         essayKeys: [
-          { num: 1, rubric: 'Menjelaskan peran cahaya matahari, air, dan CO2 dalam fotosintesis.', maxScore: 10, boxHeight: 4 },
-          { num: 2, rubric: 'Menyebutkan dampak pencemaran air terhadap rantai makanan ekosistem sungai.', maxScore: 10, boxHeight: 7 }
+          { num: 1, rubric: 'Menjelaskan peran cahaya matahari, air, dan CO2 dalam fotosintesis.', maxScore: 10, boxHeight: 4, tpTag: 'TP 1 - Fotosintesis' },
+          { num: 2, rubric: 'Menyebutkan dampak pencemaran air terhadap rantai makanan ekosistem sungai.', maxScore: 10, boxHeight: 7, tpTag: 'TP 2 - Ekosistem Air' }
         ],
         packetB: {
           pgKeys: [
-            { num: 1, key: 'D', weight: 2 },
-            { num: 2, key: 'B', weight: 2 },
-            { num: 3, key: 'A', weight: 2 },
-            { num: 4, key: 'C', weight: 2 },
-            { num: 5, key: 'B', weight: 2 }
+            { num: 1, key: 'D', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 2, key: 'B', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 3, key: 'A', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 4, key: 'C', weight: 2, tpTag: 'TP 2 - Ekosistem Air' },
+            { num: 5, key: 'B', weight: 2, tpTag: 'TP 2 - Ekosistem Air' }
           ],
           pgKompleksKeys: [
-            { num: 1, keys: ['B', 'D'], weight: 4 },
-            { num: 2, keys: ['A', 'C', 'E'], weight: 4 },
-            { num: 3, keys: ['B', 'E'], weight: 4 }
+            { num: 1, keys: ['B', 'D'], weight: 4, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 2, keys: ['A', 'C', 'E'], weight: 4, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 3, keys: ['B', 'E'], weight: 4, tpTag: 'TP 2 - Ekosistem Air' }
           ],
           benarSalahKeys: [
-            { num: 1, key: 'S', weight: 2 },
-            { num: 2, key: 'B', weight: 2 },
-            { num: 3, key: 'S', weight: 2 }
+            { num: 1, key: 'S', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 2, key: 'B', weight: 2, tpTag: 'TP 2 - Ekosistem Air' },
+            { num: 3, key: 'S', weight: 2, tpTag: 'TP 2 - Ekosistem Air' }
           ],
           menjodohkanKeys: [
-            { num: 1, key: 'E', weight: 2 },
-            { num: 2, key: 'B', weight: 2 },
-            { num: 3, key: 'D', weight: 2 }
+            { num: 1, key: 'E', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 2, key: 'B', weight: 2, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 3, key: 'D', weight: 2, tpTag: 'TP 2 - Ekosistem Air' }
           ],
           isianSingkatKeys: [
-            { num: 1, key: 'Respirasi sel | Respirasi', weight: 3, rubric: 'Proses pelepasan energi dari glukosa.', caseSensitive: false },
-            { num: 2, key: 'Stomata | Mulut daun', weight: 3, rubric: 'Lubang pertukaran gas pada daun.', caseSensitive: false }
+            { num: 1, key: 'Respirasi sel | Respirasi', weight: 3, rubric: 'Proses pelepasan energi dari glukosa.', caseSensitive: false, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 2, key: 'Stomata | Mulut daun', weight: 3, rubric: 'Lubang pertukaran gas pada daun.', caseSensitive: false, tpTag: 'TP 1 - Fotosintesis' }
           ],
           essayKeys: [
-            { num: 1, rubric: 'Menjelaskan perbedaan reaksi terang dan reaksi gelap fotosintesis.', maxScore: 10, boxHeight: 4 },
-            { num: 2, rubric: 'Menjelaskan upaya pencegahan eutrofikasi pada ekosistem perairan.', maxScore: 10, boxHeight: 7 }
+            { num: 1, rubric: 'Menjelaskan perbedaan reaksi terang dan reaksi gelap fotosintesis.', maxScore: 10, boxHeight: 4, tpTag: 'TP 1 - Fotosintesis' },
+            { num: 2, rubric: 'Menjelaskan upaya pencegahan eutrofikasi pada ekosistem perairan.', maxScore: 10, boxHeight: 7, tpTag: 'TP 2 - Ekosistem Air' }
           ]
         }
       },

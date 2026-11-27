@@ -378,3 +378,58 @@ test('buildGradesCsv adds Paket column only for packetMode=ab, lembar-siswa reso
   const daftarHtml = reports.buildReportHtml('daftar-nilai', multiPacketState);
   assert.ok(daftarHtml.includes('Fajar Belum Hadir'), 'Missing roster student should be listed in daftar-nilai note');
 });
+
+test('v3 Phase 2: buildReportHtml analisis-soal renders TP/KD, Daya Pembeda, Pengecoh, TP Mastery table, weak-TP remedial, packetFilter, and escapes XSS', () => {
+  const psychExam = {
+    examInfo: {
+      school: 'SMA Negeri 1 Merdeka',
+      teacher: 'Ibu Sari',
+      subject: 'Biologi',
+      className: 'XI MIPA 2',
+      semester: 'Ganjil',
+      year: '2026/2027',
+      type: 'PH',
+      date: '2026-11-27'
+    },
+    answerKey: {
+      kktp: 75,
+      packetMode: 'ab',
+      optionsCount: 4,
+      pgKeys: [
+        { num: 1, key: 'A', weight: 5, tpTag: 'TP 1 - <script>alert(1)</script> Pembuluh' },
+        { num: 2, key: 'B', weight: 5, tpTag: 'TP 2 - Sirkulasi' }
+      ],
+      pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: [],
+      packetB: {
+        pgKeys: [
+          { num: 1, key: 'D', weight: 5, tpTag: 'TP 1 - <script>alert(1)</script> Pembuluh' },
+          { num: 2, key: 'C', weight: 5, tpTag: 'TP 2 - Sirkulasi' }
+        ],
+        pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: []
+      }
+    },
+    sheets: [
+      { id: 'p1', verified: true, packet: 'A', studentName: 'Ani', pgAnswers: ['A', 'B'], stats: { finalGrade: 100, totalScore: 10 } },
+      { id: 'p2', verified: true, packet: 'A', studentName: 'Budi', pgAnswers: ['A', 'B'], stats: { finalGrade: 100, totalScore: 10 } },
+      { id: 'p3', verified: true, packet: 'A', studentName: 'Citra', pgAnswers: ['A', 'C'], stats: { finalGrade: 50, totalScore: 5 } },
+      { id: 'p4', verified: true, packet: 'A', studentName: 'Dodi', pgAnswers: ['B', 'C'], stats: { finalGrade: 0, totalScore: 0 } },
+      { id: 'p5', verified: true, packet: 'B', studentName: 'Eka', pgAnswers: ['D', 'C'], stats: { finalGrade: 100, totalScore: 10 } }
+    ]
+  };
+
+  const htmlAll = reports.buildReportHtml('analisis-soal', psychExam);
+  assert.ok(!htmlAll.includes('<script>alert(1)</script>'), 'XSS in tpTag must be escaped');
+  assert.ok(htmlAll.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'Escaped tpTag text must be rendered');
+  assert.ok(htmlAll.includes('TP / KD'));
+  assert.ok(htmlAll.includes('Daya Pembeda'));
+  assert.ok(htmlAll.includes('Distribusi Pengecoh'));
+  assert.ok(htmlAll.includes('Rekap Ketuntasan per TP / KD'));
+  assert.ok(htmlAll.includes('Perlu ulang:'));
+  assert.ok(htmlAll.includes('Filter Paket A/B'));
+
+  const htmlPktA = reports.buildReportHtml('analisis-soal', psychExam, { packetFilter: 'A' });
+  assert.ok(htmlPktA.includes('Paket A'));
+  assert.ok(htmlPktA.includes('Baik Sekali'), 'N=4 Packet A should classify D=1.0 as Baik Sekali');
+  assert.ok(htmlPktA.includes('A:75%*'), 'Packet A distractor summary should show key A percentage');
+  assert.ok(!htmlPktA.includes('Eka'), 'Packet B student must be excluded when packetFilter is A');
+});

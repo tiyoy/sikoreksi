@@ -23,6 +23,14 @@
     return LETTERS.slice(0, clamped);
   }
 
+  function cleanTpTag(raw) {
+    return String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  }
+
+  function normalizeTpTagKey(raw) {
+    return cleanTpTag(raw).toLowerCase();
+  }
+
   function getMaxPossibleScore(answerKey) {
     if (!answerKey) return 0;
     const sumW = (arr, field) => (Array.isArray(arr) ? arr : [])
@@ -230,7 +238,8 @@
       return {
         num: idx + 1,
         key: validPg.has(rawL) ? rawL : (kb ? 'A' : fallbackL),
-        weight: base.weight
+        weight: base.weight,
+        tpTag: cleanTpTag(base && base.tpTag)
       };
     });
 
@@ -242,7 +251,8 @@
       return {
         num: idx + 1,
         keys: arr,
-        weight: base.weight
+        weight: base.weight,
+        tpTag: cleanTpTag(base && base.tpTag)
       };
     });
 
@@ -253,7 +263,8 @@
       return {
         num: idx + 1,
         key: (val === 'B' || val === 'S') ? val : fb,
-        weight: base.weight
+        weight: base.weight,
+        tpTag: cleanTpTag(base && base.tpTag)
       };
     });
 
@@ -264,7 +275,8 @@
       return {
         num: idx + 1,
         key: validJodoh.has(val) ? val : (kb ? 'A' : fb),
-        weight: base.weight
+        weight: base.weight,
+        tpTag: cleanTpTag(base && base.tpTag)
       };
     });
 
@@ -275,7 +287,8 @@
         key: kb && typeof kb.key === 'string' ? kb.key : String(base.key || ''),
         weight: base.weight,
         rubric: kb && typeof kb.rubric === 'string' ? kb.rubric : String(base.rubric || ''),
-        caseSensitive: Boolean(base.caseSensitive)
+        caseSensitive: Boolean(base.caseSensitive),
+        tpTag: cleanTpTag(base && base.tpTag)
       };
     });
 
@@ -285,7 +298,8 @@
         num: idx + 1,
         rubric: kb && typeof kb.rubric === 'string' ? kb.rubric : String(base.rubric || ''),
         maxScore: base.maxScore,
-        boxHeight: base.boxHeight
+        boxHeight: base.boxHeight,
+        tpTag: cleanTpTag(base && base.tpTag)
       };
     });
 
@@ -508,10 +522,292 @@
     return 'Sedang';
   }
 
-  function computeItemAnalysis(sheets, answerKey) {
-    const verified = (Array.isArray(sheets) ? sheets : []).filter(s => s && s.verified);
+  function classifyDiscrimination(d) {
+    if (d === null || d === undefined || !Number.isFinite(Number(d))) return 'Sampel < 4';
+    const val = Number(d);
+    if (val >= 0.4) return 'Baik Sekali';
+    if (val >= 0.3) return 'Baik';
+    if (val >= 0.2) return 'Cukup';
+    return 'Jelek / Revisi';
+  }
+
+  function computeDiscrimination(sortedVerified, ratioFn) {
+    const n = Array.isArray(sortedVerified) ? sortedVerified.length : 0;
+    if (n < 4) {
+      return {
+        index: null,
+        label: 'Sampel < 4',
+        inverted: false,
+        upperPct: null,
+        lowerPct: null,
+        groupSize: 0
+      };
+    }
+    const groupSize = Math.max(1, Math.round(n * 0.27));
+    let upperSum = 0;
+    let lowerSum = 0;
+    for (let i = 0; i < groupSize; i++) {
+      upperSum += ratioFn(sortedVerified[i]);
+      lowerSum += ratioFn(sortedVerified[n - 1 - i]);
+    }
+    const upperMean = upperSum / groupSize;
+    const lowerMean = lowerSum / groupSize;
+    const index = Number((upperMean - lowerMean).toFixed(2));
+    return {
+      index,
+      label: classifyDiscrimination(index),
+      inverted: index < 0,
+      upperPct: Math.round(upperMean * 100),
+      lowerPct: Math.round(lowerMean * 100),
+      groupSize
+    };
+  }
+
+  function computeDistractorStats(verified, spec) {
+    const n = Array.isArray(verified) ? verified.length : 0;
+    const isMultiChoice = Boolean(spec.isMultiChoice);
+    const validOpts = Array.isArray(spec.validOpts) ? spec.validOpts : [];
+    const mixedPacketKeys = Boolean(spec.mixedPacketKeys);
+
+    let emptyCount = 0;
+    const counts = {};
+    validOpts.forEach(o => { counts[o] = 0; });
+
+    verified.forEach(s => {
+      if (isMultiChoice) {
+        const arr = spec.getAnswer(s);
+        if (!Array.isArray(arr) || arr.length === 0) {
+          emptyCount++;
+        } else {
+          arr.forEach(opt => {
+            if (counts[opt] !== undefined) counts[opt]++;
+          });
+        }
+      } else {
+        const ans = spec.getAnswer(s);
+        if (!ans) emptyCount++;
+        else if (counts[ans] !== undefined) counts[ans]++;
+      }
+    });
+
+    const emptyPct = n > 0 ? Math.round((emptyCount / n) * 100) : 0;
+
+    if (mixedPacketKeys || n === 0) {
+      return {
+        options: [],
+        emptyCount,
+        emptyPct,
+        effectiveCount: 0,
+        nonFunctionalOpts: [],
+        misleadingOpts: [],
+        mixedPacketKeys
+      };
+    }
+
+    const keySet = new Set(Array.isArray(spec.expectedKeys) ? spec.expectedKeys : (spec.expectedKey ? [spec.expectedKey] : []));
+    const keyCount = !isMultiChoice && spec.expectedKey && counts[spec.expectedKey] !== undefined
+      ? counts[spec.expectedKey]
+      : 0;
+
+    let effectiveCount = 0;
+    const nonFunctionalOpts = [];
+    const misleadingOpts = [];
+
+    const options = validOpts.map(opt => {
+      const count = counts[opt] || 0;
+      const pct = Math.round((count / n) * 100);
+      const isKey = keySet.has(opt);
+      let status;
+      if (isKey) {
+        status = 'key';
+      } else if ((!isMultiChoice && count > keyCount) || (isMultiChoice && pct >= 50)) {
+        status = 'misleading';
+        misleadingOpts.push(opt);
+      } else if (pct >= 5) {
+        status = 'effective';
+        effectiveCount++;
+      } else {
+        status = 'non-functional';
+        nonFunctionalOpts.push(opt);
+      }
+      return { opt, count, pct, isKey, status };
+    });
+
+    return {
+      options,
+      emptyCount,
+      emptyPct,
+      effectiveCount,
+      nonFunctionalOpts,
+      misleadingOpts,
+      mixedPacketKeys: false
+    };
+  }
+
+  function computeTpMastery(verifiedSheets, answerKey) {
+    const verified = (Array.isArray(verifiedSheets) ? verifiedSheets : []).filter(s => s && s.verified);
     const key = answerKey || {};
     const kktp = Number.isFinite(parseFloat(key.kktp)) ? parseFloat(key.kktp) : 75;
+    const pgkMode = key.pgKompleksScoring === 'exact' ? 'exact' : 'partial';
+
+    if (verified.length === 0) {
+      return { groups: [], weakestTp: null, studentWeakTps: {}, weakTpsBySheet: new Map() };
+    }
+
+    const groupMap = new Map();
+    const registerItem = (rawTag, section, idx, itemLabel) => {
+      const clean = cleanTpTag(rawTag);
+      if (!clean) return;
+      const tagKey = clean.toLowerCase();
+      if (!groupMap.has(tagKey)) {
+        groupMap.set(tagKey, {
+          tagKey,
+          label: clean,
+          itemLabels: [],
+          entries: []
+        });
+      }
+      const g = groupMap.get(tagKey);
+      g.itemLabels.push(itemLabel);
+      g.entries.push({ section, idx });
+    };
+
+    (Array.isArray(key.pgKeys) ? key.pgKeys : []).forEach((it, idx) => registerItem(it && it.tpTag, 'pg', idx, `PG #${(it && it.num) || idx + 1}`));
+    (Array.isArray(key.pgKompleksKeys) ? key.pgKompleksKeys : []).forEach((it, idx) => registerItem(it && it.tpTag, 'pgKompleks', idx, `PGK #${(it && it.num) || idx + 1}`));
+    (Array.isArray(key.benarSalahKeys) ? key.benarSalahKeys : []).forEach((it, idx) => registerItem(it && it.tpTag, 'benarSalah', idx, `B/S #${(it && it.num) || idx + 1}`));
+    (Array.isArray(key.menjodohkanKeys) ? key.menjodohkanKeys : []).forEach((it, idx) => registerItem(it && it.tpTag, 'menjodohkan', idx, `Jodoh #${(it && it.num) || idx + 1}`));
+    (Array.isArray(key.isianSingkatKeys) ? key.isianSingkatKeys : []).forEach((it, idx) => registerItem(it && it.tpTag, 'isianSingkat', idx, `Isian #${(it && it.num) || idx + 1}`));
+    (Array.isArray(key.essayKeys) ? key.essayKeys : []).forEach((it, idx) => registerItem(it && it.tpTag, 'essay', idx, `Essay #${(it && it.num) || idx + 1}`));
+
+    if (groupMap.size === 0) {
+      return { groups: [], weakestTp: null, studentWeakTps: {}, weakTpsBySheet: new Map() };
+    }
+
+    const weakTpsBySheet = new Map();
+    verified.forEach((s) => {
+      weakTpsBySheet.set(s, []);
+    });
+
+    const groups = [];
+    groupMap.forEach(g => {
+      let sumPct = 0;
+      let passCount = 0;
+      let groupMaxScore = 0;
+
+      verified.forEach((s, sIdx) => {
+        const effKey = resolveEffectiveAnswerKey(key, s.packet);
+        let earned = 0;
+        let maxS = 0;
+
+        g.entries.forEach(({ section, idx }) => {
+          if (section === 'pg') {
+            const kObj = effKey.pgKeys && effKey.pgKeys[idx];
+            const w = Math.max(0, parseFloat(kObj && kObj.weight) || 0);
+            maxS += w;
+            const ans = String((s.pgAnswers && s.pgAnswers[idx]) || '').toUpperCase().trim();
+            const exp = String((kObj && kObj.key) || '').toUpperCase().trim();
+            if (exp && ans === exp) earned += w;
+          } else if (section === 'pgKompleks') {
+            const kObj = effKey.pgKompleksKeys && effKey.pgKompleksKeys[idx];
+            const w = Math.max(0, parseFloat(kObj && kObj.weight) || 0);
+            maxS += w;
+            const sel = Array.isArray(s.pgKompleksAnswers && s.pgKompleksAnswers[idx]) ? s.pgKompleksAnswers[idx] : [];
+            earned += scorePgKompleksItem(sel, kObj && kObj.keys, w, pgkMode);
+          } else if (section === 'benarSalah') {
+            const kObj = effKey.benarSalahKeys && effKey.benarSalahKeys[idx];
+            const w = Math.max(0, parseFloat(kObj && kObj.weight) || 0);
+            maxS += w;
+            const ans = String((s.benarSalahAnswers && s.benarSalahAnswers[idx]) || '').toUpperCase().trim();
+            const exp = String((kObj && kObj.key) || '').toUpperCase().trim();
+            if (exp && ans === exp) earned += w;
+          } else if (section === 'menjodohkan') {
+            const kObj = effKey.menjodohkanKeys && effKey.menjodohkanKeys[idx];
+            const w = Math.max(0, parseFloat(kObj && kObj.weight) || 0);
+            maxS += w;
+            const ans = String((s.menjodohkanAnswers && s.menjodohkanAnswers[idx]) || '').toUpperCase().trim();
+            const exp = String((kObj && kObj.key) || '').toUpperCase().trim();
+            if (exp && ans === exp) earned += w;
+          } else if (section === 'isianSingkat') {
+            const kObj = effKey.isianSingkatKeys && effKey.isianSingkatKeys[idx];
+            const w = Math.max(0, parseFloat(kObj && kObj.weight) || 0);
+            maxS += w;
+            const raw = parseFloat(s.isianSingkatScores && s.isianSingkatScores[idx]);
+            earned += Number.isNaN(raw) ? 0 : Math.min(w, Math.max(0, raw));
+          } else if (section === 'essay') {
+            const eObj = effKey.essayKeys && effKey.essayKeys[idx];
+            const w = Math.max(0, parseFloat(eObj && eObj.maxScore) || 0);
+            maxS += w;
+            const raw = parseFloat(s.essayScores && s.essayScores[idx]);
+            earned += Number.isNaN(raw) ? 0 : Math.min(w, Math.max(0, raw));
+          }
+        });
+
+        if (sIdx === 0) groupMaxScore = Number(maxS.toFixed(4));
+        const pct = maxS > 0 ? Number(((earned / maxS) * 100).toFixed(1)) : 0;
+        sumPct += pct;
+        if (pct >= kktp) {
+          passCount++;
+        } else {
+          weakTpsBySheet.get(s).push({
+            tagKey: g.tagKey,
+            label: g.label,
+            pct
+          });
+        }
+      });
+
+      const avgPct = Number((sumPct / verified.length).toFixed(1));
+      const failCount = verified.length - passCount;
+      const passPct = Math.round((passCount / verified.length) * 100);
+      groups.push({
+        tagKey: g.tagKey,
+        label: g.label,
+        itemLabels: g.itemLabels,
+        itemCount: g.entries.length,
+        maxScore: groupMaxScore,
+        avgPct,
+        passCount,
+        failCount,
+        passPct,
+        status: passPct >= 75 ? 'Tuntas Klasikal' : 'Perlu Penguatan'
+      });
+    });
+
+    const studentWeakTps = {};
+    verified.forEach((s, sIdx) => {
+      const list = weakTpsBySheet.get(s) || [];
+      list.sort((a, b) => a.pct - b.pct);
+      const keyName = s.id || `sheet_${sIdx}`;
+      if (!Object.prototype.hasOwnProperty.call(studentWeakTps, keyName)) {
+        studentWeakTps[keyName] = list.slice();
+      }
+    });
+
+    let weakestTp = null;
+    groups.forEach(g => {
+      if (!weakestTp || g.avgPct < weakestTp.avgPct) weakestTp = g;
+    });
+
+    return {
+      groups,
+      weakestTp,
+      studentWeakTps,
+      weakTpsBySheet
+    };
+  }
+
+  function computeItemAnalysis(sheets, answerKey, options) {
+    const key = answerKey || {};
+    const opts = (options && typeof options === 'object') ? options : {};
+    const kktp = Number.isFinite(parseFloat(key.kktp)) ? parseFloat(key.kktp) : 75;
+    const isMultiPacket = key.packetMode === 'ab' && key.packetB && typeof key.packetB === 'object';
+    const rawFilter = String(opts.packetFilter || 'ALL').toUpperCase();
+    const packetFilter = isMultiPacket && (rawFilter === 'A' || rawFilter === 'B') ? rawFilter : 'ALL';
+
+    const allVerified = (Array.isArray(sheets) ? sheets : []).filter(s => s && s.verified);
+    const verified = packetFilter === 'ALL'
+      ? allVerified
+      : allVerified.filter(s => (s.packet === 'B' ? 'B' : 'A') === packetFilter);
 
     const remedialStudents = verified.filter(s => (s.stats ? s.stats.finalGrade : 0) < kktp);
     const enrichmentStudents = verified.filter(s => (s.stats ? s.stats.finalGrade : 0) >= kktp);
@@ -521,43 +817,100 @@
     const bsKeys = Array.isArray(key.benarSalahKeys) ? key.benarSalahKeys : [];
     const jodohKeys = Array.isArray(key.menjodohkanKeys) ? key.menjodohkanKeys : [];
 
-    const totalObjectiveItems = pgKeys.length + pgkKeys.length + bsKeys.length + jodohKeys.length;
-    if (verified.length === 0 || totalObjectiveItems === 0) {
+    if (verified.length === 0) {
       return {
+        packetFilter,
+        sampleSize: 0,
         items: [],
         easiest: null,
         hardest: null,
-        remedialStudents,
-        enrichmentStudents
+        revisionItems: [],
+        tpMastery: { groups: [], weakestTp: null, studentWeakTps: {} },
+        remedialStudents: [],
+        enrichmentStudents: [],
+        remedialDetails: []
       };
     }
 
+    const tpMastery = computeTpMastery(verified, key);
+    const remedialDetails = remedialStudents.map((s) => ({
+      sheet: s,
+      weakTps: (tpMastery.weakTpsBySheet && tpMastery.weakTpsBySheet.get(s)) || []
+    }));
+
+    const totalObjectiveItems = pgKeys.length + pgkKeys.length + bsKeys.length + jodohKeys.length;
+    if (totalObjectiveItems === 0) {
+      return {
+        packetFilter,
+        sampleSize: verified.length,
+        items: [],
+        easiest: null,
+        hardest: null,
+        revisionItems: [],
+        tpMastery,
+        remedialStudents,
+        enrichmentStudents,
+        remedialDetails
+      };
+    }
+
+    const sortedVerified = [...verified].sort((a, b) => {
+      const gDiff = Number((b.stats && b.stats.finalGrade) || 0) - Number((a.stats && a.stats.finalGrade) || 0);
+      if (Math.abs(gDiff) > 1e-9) return gDiff;
+      const tDiff = Number((b.stats && b.stats.totalScore) || 0) - Number((a.stats && a.stats.totalScore) || 0);
+      if (Math.abs(tDiff) > 1e-9) return tDiff;
+      return String(a.studentName || '').localeCompare(String(b.studentName || ''));
+    });
+
     const items = [];
-    const isMultiPacket = key.packetMode === 'ab' && key.packetB && typeof key.packetB === 'object';
     const keyB = isMultiPacket ? resolveEffectiveAnswerKey(key, 'B') : null;
+    const pgOpts = getOptionLetters(key.optionsCount, 3, 5, 5);
+    const pgkOpts = getOptionLetters(key.pgKompleksOptionsCount, 3, 6, 5);
+    const jodohOpts = getOptionLetters(key.menjodohkanOptionsCount, 2, 8, 5);
+    const pgkMode = key.pgKompleksScoring === 'exact' ? 'exact' : 'partial';
 
     pgKeys.forEach((kObj, idx) => {
       const expectedA = String(kObj.key || '').toUpperCase().trim();
       const expectedB = keyB && keyB.pgKeys[idx] ? String(keyB.pgKeys[idx].key || '').toUpperCase().trim() : expectedA;
+      const activeExpected = packetFilter === 'B' ? expectedB : expectedA;
+      const mixedPacketKeys = isMultiPacket && packetFilter === 'ALL' && expectedA !== expectedB;
+      const keyLabel = (isMultiPacket && packetFilter === 'ALL') ? `${expectedA} | ${expectedB}` : activeExpected;
+
       let correctCount = 0;
-      verified.forEach(s => {
-        const expected = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
-        if (String((s.pgAnswers && s.pgAnswers[idx]) || '').toUpperCase().trim() === expected && expected) {
-          correctCount++;
-        }
-      });
+      const isRight = (s) => {
+        const exp = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
+        return Boolean(exp) && String((s.pgAnswers && s.pgAnswers[idx]) || '').toUpperCase().trim() === exp;
+      };
+      verified.forEach(s => { if (isRight(s)) correctCount++; });
       const wrongCount = verified.length - correctCount;
       const pctCorrect = Math.round((correctCount / verified.length) * 100);
+      const disc = computeDiscrimination(sortedVerified, s => (isRight(s) ? 1 : 0));
+      const distractors = computeDistractorStats(verified, {
+        validOpts: pgOpts,
+        expectedKey: activeExpected,
+        mixedPacketKeys,
+        isMultiChoice: false,
+        getAnswer: s => String((s.pgAnswers && s.pgAnswers[idx]) || '').toUpperCase().trim()
+      });
+
       items.push({
         type: 'pg',
         typeLabel: `PG #${kObj.num}`,
         num: kObj.num,
-        key: isMultiPacket ? `${expectedA} | ${expectedB}` : expectedA,
+        key: keyLabel,
+        tpTag: cleanTpTag(kObj && kObj.tpTag),
         correctCount,
         wrongCount,
         pctCorrect,
         pctWrong: 100 - pctCorrect,
-        difficulty: classifyDifficulty(pctCorrect)
+        difficulty: classifyDifficulty(pctCorrect),
+        discrimination: disc.index,
+        discriminationLabel: disc.label,
+        discriminationInverted: disc.inverted,
+        upperPct: disc.upperPct,
+        lowerPct: disc.lowerPct,
+        groupSize: disc.groupSize,
+        distractors
       });
     });
 
@@ -569,6 +922,12 @@
       const expectedArrB = keyB && keyB.pgKompleksKeys[idx] ? normKeyArr(keyB.pgKompleksKeys[idx].keys) : expectedArrA;
       const expectedStrA = expectedArrA.join(',');
       const expectedStrB = expectedArrB.join(',');
+      const activeArr = packetFilter === 'B' ? expectedArrB : expectedArrA;
+      const activeStr = packetFilter === 'B' ? expectedStrB : expectedStrA;
+      const mixedPacketKeys = isMultiPacket && packetFilter === 'ALL' && expectedStrA !== expectedStrB;
+      const keyLabel = (isMultiPacket && packetFilter === 'ALL') ? `${expectedStrA || '-'} | ${expectedStrB || '-'}` : (activeStr || '-');
+      const w = Math.max(0, parseFloat(kObj && kObj.weight) || 0);
+
       let correctCount = 0;
       verified.forEach(s => {
         const expArr = (isMultiPacket && s.packet === 'B') ? expectedArrB : expectedArrA;
@@ -580,76 +939,147 @@
       });
       const wrongCount = verified.length - correctCount;
       const pctCorrect = Math.round((correctCount / verified.length) * 100);
+      const disc = computeDiscrimination(sortedVerified, s => {
+        const expArr = (isMultiPacket && s.packet === 'B') ? expectedArrB : expectedArrA;
+        const sel = Array.isArray(s.pgKompleksAnswers && s.pgKompleksAnswers[idx])
+          ? normKeyArr(s.pgKompleksAnswers[idx])
+          : [];
+        if (w <= 0) return expArr.length > 0 && sel.join(',') === expArr.join(',') ? 1 : 0;
+        const earned = scorePgKompleksItem(sel, expArr, w, pgkMode);
+        return Math.min(1, Math.max(0, earned / w));
+      });
+      const distractors = computeDistractorStats(verified, {
+        validOpts: pgkOpts,
+        expectedKeys: activeArr,
+        mixedPacketKeys,
+        isMultiChoice: true,
+        getAnswer: s => Array.isArray(s.pgKompleksAnswers && s.pgKompleksAnswers[idx]) ? normKeyArr(s.pgKompleksAnswers[idx]) : []
+      });
+
       items.push({
         type: 'pgKompleks',
         typeLabel: `PGK #${kObj.num}`,
         num: kObj.num,
-        key: isMultiPacket ? `${expectedStrA || '-'} | ${expectedStrB || '-'}` : (expectedStrA || '-'),
+        key: keyLabel,
+        tpTag: cleanTpTag(kObj && kObj.tpTag),
         correctCount,
         wrongCount,
         pctCorrect,
         pctWrong: 100 - pctCorrect,
-        difficulty: classifyDifficulty(pctCorrect)
+        difficulty: classifyDifficulty(pctCorrect),
+        discrimination: disc.index,
+        discriminationLabel: disc.label,
+        discriminationInverted: disc.inverted,
+        upperPct: disc.upperPct,
+        lowerPct: disc.lowerPct,
+        groupSize: disc.groupSize,
+        distractors
       });
     });
 
     bsKeys.forEach((kObj, idx) => {
       const expectedA = String(kObj.key || '').toUpperCase().trim();
       const expectedB = keyB && keyB.benarSalahKeys[idx] ? String(keyB.benarSalahKeys[idx].key || '').toUpperCase().trim() : expectedA;
+      const activeExpected = packetFilter === 'B' ? expectedB : expectedA;
+      const mixedPacketKeys = isMultiPacket && packetFilter === 'ALL' && expectedA !== expectedB;
+      const keyLabel = (isMultiPacket && packetFilter === 'ALL') ? `${expectedA} | ${expectedB}` : activeExpected;
+
       let correctCount = 0;
-      verified.forEach(s => {
-        const expected = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
-        if (String((s.benarSalahAnswers && s.benarSalahAnswers[idx]) || '').toUpperCase().trim() === expected && expected) {
-          correctCount++;
-        }
-      });
+      const isRight = (s) => {
+        const exp = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
+        return Boolean(exp) && String((s.benarSalahAnswers && s.benarSalahAnswers[idx]) || '').toUpperCase().trim() === exp;
+      };
+      verified.forEach(s => { if (isRight(s)) correctCount++; });
       const wrongCount = verified.length - correctCount;
       const pctCorrect = Math.round((correctCount / verified.length) * 100);
+      const disc = computeDiscrimination(sortedVerified, s => (isRight(s) ? 1 : 0));
+      const distractors = computeDistractorStats(verified, {
+        validOpts: ['B', 'S'],
+        expectedKey: activeExpected,
+        mixedPacketKeys,
+        isMultiChoice: false,
+        getAnswer: s => String((s.benarSalahAnswers && s.benarSalahAnswers[idx]) || '').toUpperCase().trim()
+      });
+
       items.push({
         type: 'benarSalah',
         typeLabel: `B/S #${kObj.num}`,
         num: kObj.num,
-        key: isMultiPacket ? `${expectedA} | ${expectedB}` : expectedA,
+        key: keyLabel,
+        tpTag: cleanTpTag(kObj && kObj.tpTag),
         correctCount,
         wrongCount,
         pctCorrect,
         pctWrong: 100 - pctCorrect,
-        difficulty: classifyDifficulty(pctCorrect)
+        difficulty: classifyDifficulty(pctCorrect),
+        discrimination: disc.index,
+        discriminationLabel: disc.label,
+        discriminationInverted: disc.inverted,
+        upperPct: disc.upperPct,
+        lowerPct: disc.lowerPct,
+        groupSize: disc.groupSize,
+        distractors
       });
     });
 
     jodohKeys.forEach((kObj, idx) => {
       const expectedA = String(kObj.key || '').toUpperCase().trim();
       const expectedB = keyB && keyB.menjodohkanKeys[idx] ? String(keyB.menjodohkanKeys[idx].key || '').toUpperCase().trim() : expectedA;
+      const activeExpected = packetFilter === 'B' ? expectedB : expectedA;
+      const mixedPacketKeys = isMultiPacket && packetFilter === 'ALL' && expectedA !== expectedB;
+      const keyLabel = (isMultiPacket && packetFilter === 'ALL') ? `${expectedA} | ${expectedB}` : activeExpected;
+
       let correctCount = 0;
-      verified.forEach(s => {
-        const expected = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
-        if (String((s.menjodohkanAnswers && s.menjodohkanAnswers[idx]) || '').toUpperCase().trim() === expected && expected) {
-          correctCount++;
-        }
-      });
+      const isRight = (s) => {
+        const exp = (isMultiPacket && s.packet === 'B') ? expectedB : expectedA;
+        return Boolean(exp) && String((s.menjodohkanAnswers && s.menjodohkanAnswers[idx]) || '').toUpperCase().trim() === exp;
+      };
+      verified.forEach(s => { if (isRight(s)) correctCount++; });
       const wrongCount = verified.length - correctCount;
       const pctCorrect = Math.round((correctCount / verified.length) * 100);
+      const disc = computeDiscrimination(sortedVerified, s => (isRight(s) ? 1 : 0));
+      const distractors = computeDistractorStats(verified, {
+        validOpts: jodohOpts,
+        expectedKey: activeExpected,
+        mixedPacketKeys,
+        isMultiChoice: false,
+        getAnswer: s => String((s.menjodohkanAnswers && s.menjodohkanAnswers[idx]) || '').toUpperCase().trim()
+      });
+
       items.push({
         type: 'menjodohkan',
         typeLabel: `Jodoh #${kObj.num}`,
         num: kObj.num,
-        key: isMultiPacket ? `${expectedA} | ${expectedB}` : expectedA,
+        key: keyLabel,
+        tpTag: cleanTpTag(kObj && kObj.tpTag),
         correctCount,
         wrongCount,
         pctCorrect,
         pctWrong: 100 - pctCorrect,
-        difficulty: classifyDifficulty(pctCorrect)
+        difficulty: classifyDifficulty(pctCorrect),
+        discrimination: disc.index,
+        discriminationLabel: disc.label,
+        discriminationInverted: disc.inverted,
+        upperPct: disc.upperPct,
+        lowerPct: disc.lowerPct,
+        groupSize: disc.groupSize,
+        distractors
       });
     });
 
     const sortedByEase = [...items].sort((a, b) => b.pctCorrect - a.pctCorrect || a.num - b.num);
+    const revisionItems = items.filter(it => it.discrimination !== null && it.discrimination < 0.2);
     return {
+      packetFilter,
+      sampleSize: verified.length,
       items,
       easiest: sortedByEase[0],
       hardest: sortedByEase[sortedByEase.length - 1],
+      revisionItems,
+      tpMastery,
       remedialStudents,
-      enrichmentStudents
+      enrichmentStudents,
+      remedialDetails
     };
   }
 
@@ -899,6 +1329,8 @@
 
   const api = {
     getOptionLetters,
+    cleanTpTag,
+    normalizeTpTagKey,
     getMaxPossibleScore,
     scorePgKompleksItem,
     evaluateShortAnswer,
@@ -907,6 +1339,8 @@
     resolveEffectiveAnswerKey,
     recalculateSheetScore,
     computeClassStats,
+    classifyDiscrimination,
+    computeTpMastery,
     computeItemAnalysis,
     evaluateEssayByRubric,
     validateExamDraft

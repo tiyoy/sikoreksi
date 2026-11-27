@@ -15,6 +15,10 @@
   let editingRosterId = null;
   let draftRosterStudents = [];
   let activeReviewSheetId = null;
+  let analysisPacketFilter = 'ALL'; // 'ALL' | 'A' | 'B'
+  let reviewOnlyUnverified = false;
+  let reviewOnlyFlagged = false;
+  let activeReviewCardKey = null;
   let cameraStream = null;
   let cameraFacingMode = 'environment';
   let cameraAutoTimer = null;
@@ -59,16 +63,17 @@
 
   function cloneKeyArrays(src, fallbackDefHeight) {
     const k = src || {};
+    const cleanTag = (v) => (scoring && typeof scoring.cleanTpTag === 'function') ? scoring.cleanTpTag(v) : String(v || '').trim().slice(0, 80);
     return {
-      pgKeys: (k.pgKeys || []).map(x => ({ num: x.num, key: x.key, weight: x.weight })),
-      pgKompleksKeys: (k.pgKompleksKeys || []).map(x => ({ num: x.num, keys: [...(x.keys || [])], weight: x.weight })),
-      benarSalahKeys: (k.benarSalahKeys || []).map(x => ({ num: x.num, key: x.key, weight: x.weight })),
-      menjodohkanKeys: (k.menjodohkanKeys || []).map(x => ({ num: x.num, key: x.key, weight: x.weight })),
+      pgKeys: (k.pgKeys || []).map(x => ({ num: x.num, key: x.key, weight: x.weight, tpTag: cleanTag(x.tpTag) })),
+      pgKompleksKeys: (k.pgKompleksKeys || []).map(x => ({ num: x.num, keys: [...(x.keys || [])], weight: x.weight, tpTag: cleanTag(x.tpTag) })),
+      benarSalahKeys: (k.benarSalahKeys || []).map(x => ({ num: x.num, key: x.key, weight: x.weight, tpTag: cleanTag(x.tpTag) })),
+      menjodohkanKeys: (k.menjodohkanKeys || []).map(x => ({ num: x.num, key: x.key, weight: x.weight, tpTag: cleanTag(x.tpTag) })),
       isianSingkatKeys: (k.isianSingkatKeys || []).map(x => ({
-        num: x.num, key: x.key, weight: x.weight, rubric: x.rubric || '', caseSensitive: Boolean(x.caseSensitive)
+        num: x.num, key: x.key, weight: x.weight, rubric: x.rubric || '', caseSensitive: Boolean(x.caseSensitive), tpTag: cleanTag(x.tpTag)
       })),
       essayKeys: (k.essayKeys || []).map(x => ({
-        num: x.num, rubric: x.rubric || '', maxScore: x.maxScore, boxHeight: x.boxHeight !== undefined ? x.boxHeight : (fallbackDefHeight || 4)
+        num: x.num, rubric: x.rubric || '', maxScore: x.maxScore, boxHeight: x.boxHeight !== undefined ? x.boxHeight : (fallbackDefHeight || 4), tpTag: cleanTag(x.tpTag)
       }))
     };
   }
@@ -791,6 +796,87 @@
     });
   }
 
+  const QTYPE_ARRAY_MAP = {
+    pg: { prop: 'pgKeys', label: 'PG' },
+    pgKompleks: { prop: 'pgKompleksKeys', label: 'PG Kompleks' },
+    benarSalah: { prop: 'benarSalahKeys', label: 'Benar/Salah' },
+    menjodohkan: { prop: 'menjodohkanKeys', label: 'Menjodohkan' },
+    isianSingkat: { prop: 'isianSingkatKeys', label: 'Isian Singkat' },
+    essay: { prop: 'essayKeys', label: 'Essay' }
+  };
+
+  function refreshTpTagDatalist() {
+    const dl = $('tp-tag-datalist');
+    if (!dl || !draftAnswerKey) return;
+    const seen = new Map();
+    Object.values(QTYPE_ARRAY_MAP).forEach(({ prop }) => {
+      (draftAnswerKey[prop] || []).forEach(it => {
+        const clean = scoring.cleanTpTag(it && it.tpTag);
+        if (!clean) return;
+        const key = clean.toLowerCase();
+        if (!seen.has(key)) seen.set(key, clean);
+      });
+    });
+    dl.innerHTML = Array.from(seen.values())
+      .map(label => `<option value="${reports.escapeHtml(label)}"></option>`)
+      .join('');
+  }
+
+  function syncTpRangeBarContext() {
+    const meta = QTYPE_ARRAY_MAP[activeQTypeTab] || QTYPE_ARRAY_MAP.pg;
+    const arr = (draftAnswerKey && draftAnswerKey[meta.prop]) ? draftAnswerKey[meta.prop] : [];
+    const len = arr.length;
+    const typeSpan = $('tp-range-active-type');
+    if (typeSpan) typeSpan.textContent = meta.label;
+    const fromEl = $('tp-range-from');
+    const toEl = $('tp-range-to');
+    if (fromEl && toEl) {
+      fromEl.max = String(Math.max(1, len));
+      toEl.max = String(Math.max(1, len));
+      const curFrom = parseInt(fromEl.value, 10);
+      const curTo = parseInt(toEl.value, 10);
+      if (!Number.isFinite(curFrom) || curFrom < 1 || curFrom > Math.max(1, len)) fromEl.value = '1';
+      if (!Number.isFinite(curTo) || curTo < 1 || curTo > Math.max(1, len)) toEl.value = String(Math.max(1, len));
+    }
+  }
+
+  function applyTpTagRange(clearOnly) {
+    const exam = currentExam();
+    if (!exam || !store.isExamEditable(exam)) {
+      showToast('Ujian terkunci karena sudah memiliki lembar pindaian.', 'warning');
+      return;
+    }
+    const meta = QTYPE_ARRAY_MAP[activeQTypeTab] || QTYPE_ARRAY_MAP.pg;
+    const arr = draftAnswerKey[meta.prop] || [];
+    if (arr.length === 0) {
+      showToast(`Belum ada soal aktif pada tipe ${meta.label}.`, 'warning');
+      return;
+    }
+    const fromRaw = parseInt($('tp-range-from').value, 10);
+    const toRaw = parseInt($('tp-range-to').value, 10);
+    const fromNum = Number.isFinite(fromRaw) ? Math.max(1, Math.min(arr.length, fromRaw)) : 1;
+    const toNum = Number.isFinite(toRaw) ? Math.max(fromNum, Math.min(arr.length, toRaw)) : fromNum;
+    const tagVal = clearOnly ? '' : scoring.cleanTpTag($('tp-range-label').value);
+    if (!clearOnly && !tagVal) {
+      showToast('Isi label TP/KD terlebih dahulu sebelum menekan Terapkan.', 'warning');
+      $('tp-range-label').focus();
+      return;
+    }
+
+    for (let i = fromNum - 1; i <= toNum - 1; i++) {
+      arr[i].tpTag = tagVal;
+    }
+    if (draftAnswerKey.packetMode === 'ab') {
+      scoring.syncPacketBStructure(draftAnswerKey);
+    }
+    renderAllKeyEditorsUI();
+    showToast(
+      clearOnly
+        ? `Tag TP/KD dihapus untuk ${meta.label} #${fromNum}–#${toNum}.`
+        : `Tag "${tagVal}" diterapkan ke ${meta.label} #${fromNum}–#${toNum}.`
+    );
+  }
+
   function switchQTypeSubTab(qtype) {
     activeQTypeTab = qtype;
     const panelMap = {
@@ -811,6 +897,7 @@
       const p = $(panelMap[k]);
       if (p) p.classList.toggle('hidden', k !== qtype);
     });
+    syncTpRangeBarContext();
   }
 
   function calculateMaxScoreDisplay() {
@@ -900,27 +987,27 @@
     draftAnswerKey.pgKeys = Array.from({ length: pgCount }, (_, i) => {
       const ex = keep ? draftAnswerKey.pgKeys[i] : null;
       const k = ex && pgLetters.includes(ex.key) ? ex.key : 'A';
-      return { num: i + 1, key: k, weight: ex ? ex.weight : 1 };
+      return { num: i + 1, key: k, weight: ex ? ex.weight : 1, tpTag: ex ? (ex.tpTag || '') : '' };
     });
     draftAnswerKey.pgCount = pgCount;
 
     draftAnswerKey.pgKompleksKeys = Array.from({ length: pgkCount }, (_, i) => {
       const ex = keep ? draftAnswerKey.pgKompleksKeys[i] : null;
       const keys = ex ? (ex.keys || []).filter(v => pgkLetters.includes(v)) : ['A', 'B'].filter(v => pgkLetters.includes(v));
-      return { num: i + 1, keys, weight: ex ? ex.weight : 2 };
+      return { num: i + 1, keys, weight: ex ? ex.weight : 2, tpTag: ex ? (ex.tpTag || '') : '' };
     });
     draftAnswerKey.pgKompleksCount = pgkCount;
 
     draftAnswerKey.benarSalahKeys = Array.from({ length: bsCount }, (_, i) => {
       const ex = keep ? draftAnswerKey.benarSalahKeys[i] : null;
-      return { num: i + 1, key: ex && (ex.key === 'B' || ex.key === 'S') ? ex.key : 'B', weight: ex ? ex.weight : 1 };
+      return { num: i + 1, key: ex && (ex.key === 'B' || ex.key === 'S') ? ex.key : 'B', weight: ex ? ex.weight : 1, tpTag: ex ? (ex.tpTag || '') : '' };
     });
     draftAnswerKey.benarSalahCount = bsCount;
 
     draftAnswerKey.menjodohkanKeys = Array.from({ length: jodohCount }, (_, i) => {
       const ex = keep ? draftAnswerKey.menjodohkanKeys[i] : null;
       const k = ex && jodohLetters.includes(ex.key) ? ex.key : 'A';
-      return { num: i + 1, key: k, weight: ex ? ex.weight : 1 };
+      return { num: i + 1, key: k, weight: ex ? ex.weight : 1, tpTag: ex ? (ex.tpTag || '') : '' };
     });
     draftAnswerKey.menjodohkanCount = jodohCount;
 
@@ -931,7 +1018,8 @@
         key: ex ? ex.key : '',
         weight: ex ? ex.weight : 2,
         rubric: ex ? (ex.rubric || '') : '',
-        caseSensitive: Boolean(ex && ex.caseSensitive)
+        caseSensitive: Boolean(ex && ex.caseSensitive),
+        tpTag: ex ? (ex.tpTag || '') : ''
       };
     });
     draftAnswerKey.isianSingkatCount = isianCount;
@@ -942,7 +1030,8 @@
         num: i + 1,
         rubric: ex ? ex.rubric : '',
         maxScore: ex ? ex.maxScore : 10,
-        boxHeight: ex && ex.boxHeight !== undefined ? ex.boxHeight : defHeight
+        boxHeight: ex && ex.boxHeight !== undefined ? ex.boxHeight : defHeight,
+        tpTag: ex ? (ex.tpTag || '') : ''
       };
     });
     draftAnswerKey.essayCount = essayCount;
@@ -965,6 +1054,18 @@
     $('pill-count-isian').textContent = keySet.isianSingkatKeys.length;
     $('pill-count-essay').textContent = keySet.essayKeys.length;
 
+    const tpInputHtml = (qtype, idx, num) => {
+      const prop = QTYPE_ARRAY_MAP[qtype].prop;
+      const baseItem = draftAnswerKey[prop] && draftAnswerKey[prop][idx];
+      const val = baseItem ? (baseItem.tpTag || '') : '';
+      return `
+        <div class="tp-tag-inline-wrap">
+          <span>TP/KD</span>
+          <input type="text" class="tp-tag-input" list="tp-tag-datalist" maxlength="80" value="${reports.escapeHtml(val)}" placeholder="Tag TP/KD opsional..." data-action="set-item-tp" data-qtype="${qtype}" data-idx="${idx}" aria-label="Tag TP/KD ${QTYPE_ARRAY_MAP[qtype].label} nomor ${num}" />
+        </div>
+      `;
+    };
+
     // 1. PG
     const pgLetters = scoring.getOptionLetters(draftAnswerKey.optionsCount, 3, 5, 5);
     $('pg-key-grid').innerHTML = keySet.pgKeys.length === 0
@@ -981,6 +1082,7 @@
               <span>Bbt</span>
               <input id="pg-weight-${idx}" type="number" class="weight-input tabular" step="0.5" min="0" value="${item.weight}" data-action="set-pg-weight" data-idx="${idx}" />
             </label>
+            ${tpInputHtml('pg', idx, item.num)}
           </div>
         `).join('');
 
@@ -1001,6 +1103,7 @@
               <span>Bbt</span>
               <input id="pgk-weight-${idx}" type="number" class="weight-input tabular" step="0.5" min="0" value="${item.weight}" data-action="set-pgk-weight" data-idx="${idx}" />
             </label>
+            ${tpInputHtml('pgKompleks', idx, item.num)}
           </div>
         `).join('');
 
@@ -1018,6 +1121,7 @@
               <span>Bbt</span>
               <input id="bs-weight-${idx}" type="number" class="weight-input tabular" step="0.5" min="0" value="${item.weight}" data-action="set-bs-weight" data-idx="${idx}" />
             </label>
+            ${tpInputHtml('benarSalah', idx, item.num)}
           </div>
         `).join('');
 
@@ -1037,6 +1141,7 @@
               <span>Bbt</span>
               <input id="jodoh-weight-${idx}" type="number" class="weight-input tabular" step="0.5" min="0" value="${item.weight}" data-action="set-jodoh-weight" data-idx="${idx}" />
             </label>
+            ${tpInputHtml('menjodohkan', idx, item.num)}
           </div>
         `).join('');
 
@@ -1063,6 +1168,7 @@
                 <label class="field-label">Catatan / Rubrik Opsional</label>
                 <input type="text" value="${reports.escapeHtml(item.rubric || '')}" placeholder="Catatan tambahan penilaian guru..." class="field-input" data-action="set-isian-rubric" data-idx="${idx}" />
               </div>
+              ${tpInputHtml('isianSingkat', idx, item.num)}
             </div>
           </div>
         `).join('');
@@ -1083,12 +1189,18 @@
                 <input id="essay-height-${idx}" type="number" min="2" max="15" step="1" value="${Number.isFinite(item.boxHeight) ? item.boxHeight : ''}" class="field-input tabular" data-action="set-essay-height" data-idx="${idx}" />
               </div>
             </div>
-            <div class="field">
-              <label class="field-label" for="essay-rubric-${idx}">Kunci Jawaban / Rubrik Penilaian *</label>
-              <textarea id="essay-rubric-${idx}" rows="3" class="field-textarea" data-action="set-essay-rubric" data-idx="${idx}" placeholder="Tuliskan kata kunci, langkah penyelesaian, atau kriteria penskoran...">${reports.escapeHtml(item.rubric)}</textarea>
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              <div class="field">
+                <label class="field-label" for="essay-rubric-${idx}">Kunci Jawaban / Rubrik Penilaian *</label>
+                <textarea id="essay-rubric-${idx}" rows="3" class="field-textarea" data-action="set-essay-rubric" data-idx="${idx}" placeholder="Tuliskan kata kunci, langkah penyelesaian, atau kriteria penskoran...">${reports.escapeHtml(item.rubric)}</textarea>
+              </div>
+              ${tpInputHtml('essay', idx, item.num)}
             </div>
           </div>
         `).join('');
+
+    refreshTpTagDatalist();
+    syncTpRangeBarContext();
   }
 
   function showValidationErrors(errors) {
@@ -1877,21 +1989,49 @@
     }
   }
 
+  function getReviewCandidateSheets(exam) {
+    const sheets = exam && Array.isArray(exam.sheets) ? exam.sheets : [];
+    if (!reviewOnlyUnverified) return sheets;
+    return sheets.filter(s => !s.verified || s.id === activeReviewSheetId);
+  }
+
+  function updateReviewUnverifiedCounter(exam) {
+    const counter = $('rev-unverified-counter');
+    if (!counter) return;
+    const sheets = exam && Array.isArray(exam.sheets) ? exam.sheets : [];
+    const unverifiedCount = sheets.filter(s => !s.verified).length;
+    if (sheets.length === 0) {
+      counter.className = 'badge badge-slate tabular';
+      counter.textContent = '0 lembar';
+    } else if (unverifiedCount === 0) {
+      counter.className = 'badge badge-emerald tabular';
+      counter.textContent = `Semua terverifikasi (${sheets.length})`;
+    } else {
+      counter.className = 'badge badge-amber tabular';
+      counter.textContent = `${unverifiedCount} belum diverifikasi`;
+    }
+  }
+
   function populateReviewSelector() {
     const exam = currentExam();
-    const sheets = exam ? exam.sheets : [];
+    const allSheets = exam ? exam.sheets : [];
+    updateReviewUnverifiedCounter(exam);
+    const candidates = getReviewCandidateSheets(exam);
     const select = $('select-student-review');
-    select.innerHTML = `<option value="">-- Pilih Lembar Siswa (${sheets.length}) --</option>` +
-      sheets.map(s => `
+    select.innerHTML = `<option value="">-- Pilih Lembar Siswa (${candidates.length}) --</option>` +
+      candidates.map(s => `
         <option value="${reports.escapeHtml(s.id)}" ${s.id === activeReviewSheetId ? 'selected' : ''}>
           ${s.verified ? '[Terverifikasi]' : '[Menunggu]'} ${reports.escapeHtml(s.studentName)} (${reports.escapeHtml(s.studentClass || '-')})
         </option>
       `).join('');
 
-    if ((!activeReviewSheetId || !sheets.some(s => s.id === activeReviewSheetId)) && sheets.length > 0) {
-      const nextUnverified = sheets.find(s => !s.verified) || sheets[0];
+    if ((!activeReviewSheetId || !candidates.some(s => s.id === activeReviewSheetId)) && candidates.length > 0) {
+      const nextUnverified = candidates.find(s => !s.verified) || candidates[0];
       activeReviewSheetId = nextUnverified.id;
       select.value = activeReviewSheetId;
+    } else if (candidates.length === 0 && allSheets.length > 0) {
+      activeReviewSheetId = '';
+      select.value = '';
     }
 
     renderReviewWorkspace();
@@ -1899,14 +2039,346 @@
 
   function stepReviewStudent(delta) {
     const exam = currentExam();
-    const sheets = exam ? exam.sheets : [];
+    const sheets = getReviewCandidateSheets(exam);
     if (sheets.length === 0) return;
     const idx = sheets.findIndex(s => s.id === activeReviewSheetId);
     const nextIdx = idx < 0 ? 0 : (idx + delta + sheets.length) % sheets.length;
     activeReviewSheetId = sheets[nextIdx].id;
+    activeReviewCardKey = null;
     previewZoom = 1;
     $('select-student-review').value = activeReviewSheetId;
     renderReviewWorkspace();
+  }
+
+  function isSingleOmrFlagged(ans, flag) {
+    return flag === 'unclear' || flag === 'double' || flag === 'empty' || !ans;
+  }
+
+  function isPgkOmrFlagged(sel, flag) {
+    return flag === 'unclear' || !Array.isArray(sel) || sel.length === 0;
+  }
+
+  function setActiveReviewCard(cardEl, scrollIntoView) {
+    document.querySelectorAll('.rev-pg-card.is-kbd-active').forEach(el => el.classList.remove('is-kbd-active'));
+    if (!cardEl) {
+      activeReviewCardKey = null;
+      return;
+    }
+    cardEl.classList.add('is-kbd-active');
+    activeReviewCardKey = `${cardEl.dataset.revSection}-${cardEl.dataset.revIdx}`;
+    if (scrollIntoView) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
+  function getVisibleObjectiveReviewCards() {
+    const sections = ['rev-pg-grid', 'rev-pgk-grid', 'rev-bs-grid', 'rev-jodoh-grid'];
+    const cards = [];
+    sections.forEach(gid => {
+      const grid = $(gid);
+      if (!grid) return;
+      const secCard = grid.closest('.card');
+      if (secCard && secCard.classList.contains('hidden')) return;
+      grid.querySelectorAll('.rev-pg-card:not(.hidden)').forEach(c => cards.push(c));
+    });
+    return cards;
+  }
+
+  function applyReviewFlagFilter() {
+    const exam = currentExam();
+    const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
+    const key = (exam && sheet) ? scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet) : null;
+    const allCards = Array.from(document.querySelectorAll('#review-workspace .rev-pg-card[data-rev-section]'));
+    const flaggedCards = allCards.filter(c => c.dataset.revFlagged === '1');
+
+    const countEl = $('rev-flagged-count');
+    if (countEl) countEl.textContent = String(flaggedCards.length);
+    const filterBtn = $('btn-rev-filter-flagged');
+    if (filterBtn) filterBtn.setAttribute('aria-pressed', String(reviewOnlyFlagged));
+
+    allCards.forEach(c => {
+      const hide = reviewOnlyFlagged && c.dataset.revFlagged !== '1';
+      c.classList.toggle('hidden', hide);
+    });
+
+    const secPairs = [
+      { secId: 'rev-pg-section', gridId: 'rev-pg-grid', count: key ? key.pgKeys.length : 0 },
+      { secId: 'rev-pgk-section', gridId: 'rev-pgk-grid', count: key ? key.pgKompleksKeys.length : 0 },
+      { secId: 'rev-bs-section', gridId: 'rev-bs-grid', count: key ? key.benarSalahKeys.length : 0 },
+      { secId: 'rev-jodoh-section', gridId: 'rev-jodoh-grid', count: key ? key.menjodohkanKeys.length : 0 }
+    ];
+    secPairs.forEach(({ secId, gridId, count }) => {
+      const secEl = $(secId);
+      const gridEl = $(gridId);
+      if (!secEl || !gridEl) return;
+      if (count === 0) {
+        secEl.classList.add('hidden');
+        return;
+      }
+      const visibleInSec = gridEl.querySelectorAll('.rev-pg-card:not(.hidden)').length;
+      secEl.classList.toggle('hidden', reviewOnlyFlagged && visibleInSec === 0);
+    });
+
+    const okNote = $('rev-flagged-empty-note');
+    if (okNote) {
+      okNote.classList.toggle('hidden', !(reviewOnlyFlagged && allCards.length > 0 && flaggedCards.length === 0));
+    }
+
+    if (activeReviewCardKey) {
+      const activeEl = document.querySelector(`#review-workspace .rev-pg-card[data-rev-key="${activeReviewCardKey}"]:not(.hidden)`);
+      if (activeEl) activeEl.classList.add('is-kbd-active');
+    }
+  }
+
+  function toggleReviewFlagFilter() {
+    reviewOnlyFlagged = !reviewOnlyFlagged;
+    applyReviewFlagFilter();
+  }
+
+  function toggleShortcutsPanel() {
+    const panel = $('rev-shortcuts-panel');
+    const btn = $('btn-rev-shortcuts-help');
+    if (!panel) return;
+    const willShow = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !willShow);
+    if (btn) btn.setAttribute('aria-expanded', String(willShow));
+  }
+
+  function jumpToNextFlaggedCard() {
+    const flagged = Array.from(document.querySelectorAll('#review-workspace .rev-pg-card[data-rev-flagged="1"]:not(.hidden)'));
+    const pool = flagged.length > 0 ? flagged : getVisibleObjectiveReviewCards();
+    if (pool.length === 0) {
+      showToast('Tidak ada soal objektif yang perlu perhatian pada lembar ini.');
+      return;
+    }
+    const curIdx = pool.findIndex(el => el.dataset.revKey === activeReviewCardKey);
+    const nextEl = pool[(curIdx + 1) % pool.length];
+    setActiveReviewCard(nextEl, true);
+    if (flagged.length === 0) {
+      showToast('Semua soal objektif sudah bersih — berpindah ke soal berikutnya.');
+    }
+  }
+
+  function isAnyModalOpen() {
+    return ['custom-modal', 'omr-calibration-modal', 'manual-entry-modal'].some(id => {
+      const el = $(id);
+      return el && !el.classList.contains('hidden');
+    });
+  }
+
+  function applySingleOmrPick(section, qIdx, val) {
+    const exam = currentExam();
+    const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
+    if (!exam || !sheet) return false;
+    const key = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
+
+    let kObj, options;
+    if (section === 'pg') {
+      sheet.pgAnswers[qIdx] = val;
+      sheet.pgFlags[qIdx] = val ? 'ok' : 'empty';
+      kObj = key.pgKeys[qIdx];
+      options = scoring.getOptionLetters(key.optionsCount, 3, 5, 5);
+    } else if (section === 'benarSalah') {
+      sheet.benarSalahAnswers[qIdx] = val;
+      sheet.benarSalahFlags[qIdx] = val ? 'ok' : 'empty';
+      kObj = key.benarSalahKeys[qIdx];
+      options = ['B', 'S'];
+    } else if (section === 'menjodohkan') {
+      sheet.menjodohkanAnswers[qIdx] = val;
+      sheet.menjodohkanFlags[qIdx] = val ? 'ok' : 'empty';
+      kObj = key.menjodohkanKeys[qIdx];
+      options = scoring.getOptionLetters(key.menjodohkanOptionsCount, 2, 8, 5);
+    }
+    if (!kObj) return false;
+
+    const flag = val ? 'ok' : 'empty';
+    const card = document.querySelector(`[data-card-key="${section}-${qIdx}"]`);
+    const mark = section === 'pg' ? sheet.pgMarks[qIdx] : (section === 'benarSalah' ? sheet.benarSalahMarks[qIdx] : sheet.menjodohkanMarks[qIdx]);
+    if (card) {
+      card.className = singleCardStatusClass(kObj.key, val, flag);
+      card.dataset.revFlagged = isSingleOmrFlagged(val, flag) ? '1' : '0';
+      card.innerHTML = buildSingleOmrCardInner(section, kObj.num, qIdx, kObj.key, val, flag, mark, options);
+      setActiveReviewCard(card, false);
+    }
+    updateReviewLiveScoreDisplay(sheet);
+    applyReviewFlagFilter();
+    persistState();
+    return true;
+  }
+
+  function togglePgkReviewOption(qIdx, opt) {
+    const exam = currentExam();
+    const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
+    if (!exam || !sheet) return false;
+    const effKey = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
+    const kObj = effKey.pgKompleksKeys[qIdx];
+    if (!kObj) return false;
+
+    const set = new Set(sheet.pgKompleksAnswers[qIdx] || []);
+    if (set.has(opt)) set.delete(opt);
+    else set.add(opt);
+    sheet.pgKompleksAnswers[qIdx] = Array.from(set).sort();
+    sheet.pgKompleksFlags[qIdx] = sheet.pgKompleksAnswers[qIdx].length > 0 ? 'ok' : 'empty';
+
+    const pgkOpts = scoring.getOptionLetters(effKey.pgKompleksOptionsCount, 3, 6, 5);
+    const card = $('rev-pgk-grid').querySelector(`[data-pgk-card="${qIdx}"]`);
+    if (card) {
+      card.className = pgkCardStatusClass(kObj, sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx], effKey.pgKompleksScoring);
+      card.dataset.revFlagged = isPgkOmrFlagged(sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx]) ? '1' : '0';
+      card.innerHTML = buildPgkCardInner(kObj, qIdx, sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx], sheet.pgKompleksMarks[qIdx], pgkOpts, effKey.pgKompleksScoring);
+      setActiveReviewCard(card, false);
+    }
+    updateReviewLiveScoreDisplay(sheet);
+    applyReviewFlagFilter();
+    persistState();
+    return true;
+  }
+
+  function advanceActiveReviewCard(prevCards, prevIdx) {
+    const nextCards = getVisibleObjectiveReviewCards();
+    if (nextCards.length === 0) return;
+    if (prevIdx >= 0 && prevIdx < nextCards.length) {
+      // If current card stayed visible, advance +1; if filter hid it, index prevIdx is already the next card
+      const stillThere = prevCards[prevIdx] && nextCards[prevIdx] === prevCards[prevIdx];
+      const targetIdx = stillThere ? (prevIdx + 1) % nextCards.length : prevIdx;
+      setActiveReviewCard(nextCards[targetIdx], true);
+    } else {
+      setActiveReviewCard(nextCards[0], true);
+    }
+  }
+
+  function resolveFastReviewShortcut(ctx) {
+    const {
+      key, ctrlKey, metaKey, altKey,
+      isTypingTarget, isButtonTarget,
+      activeSection, validOpts
+    } = ctx || {};
+    if (!key) return null;
+
+    // Ctrl+Enter / Cmd+Enter always verifies & advances even inside score/text inputs
+    if ((ctrlKey || metaKey) && key === 'Enter') {
+      return { type: 'verify-next' };
+    }
+    if (isTypingTarget) return null;
+
+    if (altKey && key === 'ArrowLeft') return { type: 'step-student', delta: -1 };
+    if (altKey && key === 'ArrowRight') return { type: 'step-student', delta: 1 };
+    if (ctrlKey || metaKey || altKey) return null;
+
+    if (key === '[') return { type: 'step-student', delta: -1 };
+    if (key === ']') return { type: 'step-student', delta: 1 };
+    if (key === '?') return { type: 'toggle-shortcuts' };
+
+    const upper = key.length === 1 ? key.toUpperCase() : key;
+    const opts = Array.isArray(validOpts) ? validOpts : [];
+
+    // Active card quick answer entry takes precedence over single-letter shortcuts (e.g. 'F' on 6+ option cards)
+    if (activeSection) {
+      if (key === 'ArrowDown') return { type: 'advance-card' };
+      if (key === 'ArrowUp') return { type: 'prev-card' };
+      if (activeSection === 'pgKompleks' && key === 'Enter') {
+        return isButtonTarget ? null : { type: 'advance-card' };
+      }
+
+      if (activeSection === 'pg') {
+        if (key === '0' || key === 'Backspace') return { type: 'single-pick', section: 'pg', opt: '', advance: true };
+        if (opts.includes(upper)) return { type: 'single-pick', section: 'pg', opt: upper, advance: true };
+        if (/^[1-5]$/.test(key) && opts[parseInt(key, 10) - 1]) {
+          return { type: 'single-pick', section: 'pg', opt: opts[parseInt(key, 10) - 1], advance: true };
+        }
+      } else if (activeSection === 'benarSalah') {
+        if (key === '0' || key === 'Backspace') return { type: 'single-pick', section: 'benarSalah', opt: '', advance: true };
+        if (upper === 'B' || key === '1') return { type: 'single-pick', section: 'benarSalah', opt: 'B', advance: true };
+        if (upper === 'S' || key === '2') return { type: 'single-pick', section: 'benarSalah', opt: 'S', advance: true };
+      } else if (activeSection === 'menjodohkan') {
+        if (key === '0' || key === 'Backspace') return { type: 'single-pick', section: 'menjodohkan', opt: '', advance: true };
+        if (opts.includes(upper)) return { type: 'single-pick', section: 'menjodohkan', opt: upper, advance: true };
+        if (/^[1-8]$/.test(key) && opts[parseInt(key, 10) - 1]) {
+          return { type: 'single-pick', section: 'menjodohkan', opt: opts[parseInt(key, 10) - 1], advance: true };
+        }
+      } else if (activeSection === 'pgKompleks') {
+        if (opts.includes(upper)) return { type: 'pgk-toggle', opt: upper };
+        if (/^[1-6]$/.test(key) && opts[parseInt(key, 10) - 1]) {
+          return { type: 'pgk-toggle', opt: opts[parseInt(key, 10) - 1] };
+        }
+      }
+    }
+
+    const lower = key.length === 1 ? key.toLowerCase() : key;
+    if (lower === 'f') return { type: 'toggle-flag-filter' };
+    if (lower === 'n') return { type: 'jump-flagged' };
+    return null;
+  }
+
+  function handleReviewKeydown(e) {
+    if (activeTab !== 'pemeriksaan' || isAnyModalOpen()) return;
+    const workspace = $('review-workspace');
+    if (!workspace || workspace.classList.contains('hidden')) return;
+
+    const t = e.target;
+    const isTypingTarget = Boolean(t && (
+      t.tagName === 'INPUT' ||
+      t.tagName === 'TEXTAREA' ||
+      t.tagName === 'SELECT' ||
+      t.isContentEditable
+    ));
+    const isButtonTarget = Boolean(t && t.closest && t.closest('button, a, [role="button"]'));
+
+    const visibleCards = getVisibleObjectiveReviewCards();
+    const curIdx = visibleCards.findIndex(c => c.dataset.revKey === activeReviewCardKey);
+    const activeCard = curIdx >= 0 ? visibleCards[curIdx] : null;
+
+    let activeSection = null;
+    let qIdx = -1;
+    let validOpts = [];
+    if (activeCard) {
+      const exam = currentExam();
+      const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
+      if (exam && sheet) {
+        const effKey = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
+        activeSection = activeCard.dataset.revSection;
+        qIdx = parseInt(activeCard.dataset.revIdx, 10);
+        if (activeSection === 'pg') validOpts = scoring.getOptionLetters(effKey.optionsCount, 3, 5, 5);
+        else if (activeSection === 'benarSalah') validOpts = ['B', 'S'];
+        else if (activeSection === 'menjodohkan') validOpts = scoring.getOptionLetters(effKey.menjodohkanOptionsCount, 2, 8, 5);
+        else if (activeSection === 'pgKompleks') validOpts = scoring.getOptionLetters(effKey.pgKompleksOptionsCount, 3, 6, 5);
+      }
+    }
+
+    const cmd = resolveFastReviewShortcut({
+      key: e.key,
+      ctrlKey: Boolean(e.ctrlKey),
+      metaKey: Boolean(e.metaKey),
+      altKey: Boolean(e.altKey),
+      isTypingTarget,
+      isButtonTarget,
+      activeSection,
+      validOpts
+    });
+    if (!cmd) return;
+
+    e.preventDefault();
+    if (cmd.type === 'verify-next') {
+      confirmAndVerifyStudent(true);
+    } else if (cmd.type === 'step-student') {
+      stepReviewStudent(cmd.delta);
+    } else if (cmd.type === 'toggle-shortcuts') {
+      toggleShortcutsPanel();
+    } else if (cmd.type === 'toggle-flag-filter') {
+      toggleReviewFlagFilter();
+    } else if (cmd.type === 'jump-flagged') {
+      jumpToNextFlaggedCard();
+    } else if (cmd.type === 'advance-card') {
+      advanceActiveReviewCard(visibleCards, curIdx);
+    } else if (cmd.type === 'prev-card' && visibleCards.length > 0) {
+      const prev = visibleCards[(curIdx - 1 + visibleCards.length) % visibleCards.length];
+      setActiveReviewCard(prev, true);
+    } else if (cmd.type === 'single-pick' && qIdx >= 0) {
+      applySingleOmrPick(cmd.section, qIdx, cmd.opt);
+      if (cmd.advance) advanceActiveReviewCard(visibleCards, curIdx);
+    } else if (cmd.type === 'pgk-toggle' && qIdx >= 0) {
+      togglePgkReviewOption(qIdx, cmd.opt);
+    }
   }
 
   function applyPreviewZoom() {
@@ -2121,56 +2593,80 @@
     const pgSec = $('rev-pg-section');
     if (key.pgKeys.length === 0) {
       pgSec.classList.add('hidden');
+      $('rev-pg-grid').innerHTML = '';
     } else {
       pgSec.classList.remove('hidden');
       const pgOpts = scoring.getOptionLetters(key.optionsCount, 3, 5, 5);
-      $('rev-pg-grid').innerHTML = key.pgKeys.map((kObj, idx) => `
-        <div class="${singleCardStatusClass(kObj.key, sheet.pgAnswers[idx], sheet.pgFlags[idx])}" data-card-key="pg-${idx}">
-          ${buildSingleOmrCardInner('pg', kObj.num, idx, kObj.key, sheet.pgAnswers[idx] || '', sheet.pgFlags[idx] || 'empty', sheet.pgMarks[idx] || 'none', pgOpts)}
-        </div>
-      `).join('');
+      $('rev-pg-grid').innerHTML = key.pgKeys.map((kObj, idx) => {
+        const ans = sheet.pgAnswers[idx] || '';
+        const flag = sheet.pgFlags[idx] || 'empty';
+        const flagged = isSingleOmrFlagged(ans, flag) ? '1' : '0';
+        return `
+          <div class="${singleCardStatusClass(kObj.key, ans, flag)}" data-card-key="pg-${idx}" data-rev-key="pg-${idx}" data-rev-section="pg" data-rev-idx="${idx}" data-rev-flagged="${flagged}">
+            ${buildSingleOmrCardInner('pg', kObj.num, idx, kObj.key, ans, flag, sheet.pgMarks[idx] || 'none', pgOpts)}
+          </div>
+        `;
+      }).join('');
     }
 
     // 2. PG Kompleks
     const pgkSec = $('rev-pgk-section');
     if (key.pgKompleksKeys.length === 0) {
       pgkSec.classList.add('hidden');
+      $('rev-pgk-grid').innerHTML = '';
     } else {
       pgkSec.classList.remove('hidden');
       $('rev-pgk-mode-badge').textContent = key.pgKompleksScoring === 'exact' ? 'Tepat Semua' : 'Proporsional AKM';
       const pgkOpts = scoring.getOptionLetters(key.pgKompleksOptionsCount, 3, 6, 5);
-      $('rev-pgk-grid').innerHTML = key.pgKompleksKeys.map((kObj, idx) => `
-        <div class="${pgkCardStatusClass(kObj, sheet.pgKompleksAnswers[idx], sheet.pgKompleksFlags[idx], key.pgKompleksScoring)}" data-pgk-card="${idx}">
-          ${buildPgkCardInner(kObj, idx, sheet.pgKompleksAnswers[idx], sheet.pgKompleksFlags[idx], sheet.pgKompleksMarks[idx], pgkOpts, key.pgKompleksScoring)}
-        </div>
-      `).join('');
+      $('rev-pgk-grid').innerHTML = key.pgKompleksKeys.map((kObj, idx) => {
+        const sel = sheet.pgKompleksAnswers[idx];
+        const flag = sheet.pgKompleksFlags[idx];
+        const flagged = isPgkOmrFlagged(sel, flag) ? '1' : '0';
+        return `
+          <div class="${pgkCardStatusClass(kObj, sel, flag, key.pgKompleksScoring)}" data-pgk-card="${idx}" data-rev-key="pgKompleks-${idx}" data-rev-section="pgKompleks" data-rev-idx="${idx}" data-rev-flagged="${flagged}">
+            ${buildPgkCardInner(kObj, idx, sel, flag, sheet.pgKompleksMarks[idx], pgkOpts, key.pgKompleksScoring)}
+          </div>
+        `;
+      }).join('');
     }
 
     // 3. Benar / Salah
     const bsSec = $('rev-bs-section');
     if (key.benarSalahKeys.length === 0) {
       bsSec.classList.add('hidden');
+      $('rev-bs-grid').innerHTML = '';
     } else {
       bsSec.classList.remove('hidden');
-      $('rev-bs-grid').innerHTML = key.benarSalahKeys.map((kObj, idx) => `
-        <div class="${singleCardStatusClass(kObj.key, sheet.benarSalahAnswers[idx], sheet.benarSalahFlags[idx])}" data-card-key="benarSalah-${idx}">
-          ${buildSingleOmrCardInner('benarSalah', kObj.num, idx, kObj.key, sheet.benarSalahAnswers[idx] || '', sheet.benarSalahFlags[idx] || 'empty', sheet.benarSalahMarks[idx] || 'none', ['B', 'S'])}
-        </div>
-      `).join('');
+      $('rev-bs-grid').innerHTML = key.benarSalahKeys.map((kObj, idx) => {
+        const ans = sheet.benarSalahAnswers[idx] || '';
+        const flag = sheet.benarSalahFlags[idx] || 'empty';
+        const flagged = isSingleOmrFlagged(ans, flag) ? '1' : '0';
+        return `
+          <div class="${singleCardStatusClass(kObj.key, ans, flag)}" data-card-key="benarSalah-${idx}" data-rev-key="benarSalah-${idx}" data-rev-section="benarSalah" data-rev-idx="${idx}" data-rev-flagged="${flagged}">
+            ${buildSingleOmrCardInner('benarSalah', kObj.num, idx, kObj.key, ans, flag, sheet.benarSalahMarks[idx] || 'none', ['B', 'S'])}
+          </div>
+        `;
+      }).join('');
     }
 
     // 4. Menjodohkan
     const jodohSec = $('rev-jodoh-section');
     if (key.menjodohkanKeys.length === 0) {
       jodohSec.classList.add('hidden');
+      $('rev-jodoh-grid').innerHTML = '';
     } else {
       jodohSec.classList.remove('hidden');
       const jOpts = scoring.getOptionLetters(key.menjodohkanOptionsCount, 2, 8, 5);
-      $('rev-jodoh-grid').innerHTML = key.menjodohkanKeys.map((kObj, idx) => `
-        <div class="${singleCardStatusClass(kObj.key, sheet.menjodohkanAnswers[idx], sheet.menjodohkanFlags[idx])}" data-card-key="menjodohkan-${idx}">
-          ${buildSingleOmrCardInner('menjodohkan', kObj.num, idx, kObj.key, sheet.menjodohkanAnswers[idx] || '', sheet.menjodohkanFlags[idx] || 'empty', sheet.menjodohkanMarks[idx] || 'none', jOpts)}
-        </div>
-      `).join('');
+      $('rev-jodoh-grid').innerHTML = key.menjodohkanKeys.map((kObj, idx) => {
+        const ans = sheet.menjodohkanAnswers[idx] || '';
+        const flag = sheet.menjodohkanFlags[idx] || 'empty';
+        const flagged = isSingleOmrFlagged(ans, flag) ? '1' : '0';
+        return `
+          <div class="${singleCardStatusClass(kObj.key, ans, flag)}" data-card-key="menjodohkan-${idx}" data-rev-key="menjodohkan-${idx}" data-rev-section="menjodohkan" data-rev-idx="${idx}" data-rev-flagged="${flagged}">
+            ${buildSingleOmrCardInner('menjodohkan', kObj.num, idx, kObj.key, ans, flag, sheet.menjodohkanMarks[idx] || 'none', jOpts)}
+          </div>
+        `;
+      }).join('');
     }
 
     // 5. Isian Singkat
@@ -2240,6 +2736,7 @@
     }
 
     updateReviewLiveScoreDisplay(sheet);
+    applyReviewFlagFilter();
   }
 
   function updateReviewLiveScoreDisplay(sheet) {
@@ -2250,9 +2747,11 @@
     $('rev-live-grade').textContent = sheet.stats.finalGrade.toFixed(1);
   }
 
-  function confirmAndVerifyStudent() {
+  function confirmAndVerifyStudent(advanceNext) {
+    const shouldAdvance = advanceNext === true;
     const exam = currentExam();
-    const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
+    const curIdx = exam ? exam.sheets.findIndex(s => s.id === activeReviewSheetId) : -1;
+    const sheet = curIdx >= 0 ? exam.sheets[curIdx] : null;
     if (!exam || !sheet) return;
 
     sheet.studentName = $('rev-student-name').value.trim() || 'Tanpa Nama';
@@ -2266,13 +2765,22 @@
     updateBadges();
     updateDashboard();
     renderScanQueue();
-    showToast(`Hasil ujian ${sheet.studentName} telah diverifikasi & masuk daftar nilai!`);
 
-    const nextUnverified = exam.sheets.find(s => !s.verified);
-    if (nextUnverified) {
-      activeReviewSheetId = nextUnverified.id;
-      previewZoom = 1;
+    if (shouldAdvance) {
+      const afterCur = exam.sheets.slice(curIdx + 1).find(s => !s.verified);
+      const nextUnverified = afterCur || exam.sheets.find(s => !s.verified);
+      if (nextUnverified) {
+        activeReviewSheetId = nextUnverified.id;
+        activeReviewCardKey = null;
+        previewZoom = 1;
+        showToast(`${sheet.studentName} diverifikasi — lanjut ke ${nextUnverified.studentName}.`);
+      } else {
+        showToast(`Hasil ujian ${sheet.studentName} diverifikasi. Semua lembar jawaban telah diverifikasi!`);
+      }
+    } else {
+      showToast(`Hasil ujian ${sheet.studentName} telah diverifikasi & masuk daftar nilai!`);
     }
+
     populateReviewSelector();
   }
 
@@ -2635,21 +3143,124 @@
 
   function renderItemAnalysis() {
     const exam = currentExam();
-    const analysis = exam ? scoring.computeItemAnalysis(exam.sheets, exam.answerKey) : { items: [], easiest: null, hardest: null, remedialStudents: [], enrichmentStudents: [] };
+    const isMulti = Boolean(exam && exam.answerKey && exam.answerKey.packetMode === 'ab');
+    if (!isMulti) analysisPacketFilter = 'ALL';
+
+    const pktBar = $('analysis-packet-filter-bar');
+    if (pktBar) {
+      pktBar.classList.toggle('hidden', !isMulti);
+      pktBar.querySelectorAll('[data-analysis-packet]').forEach(btn => {
+        const act = btn.dataset.analysisPacket === analysisPacketFilter;
+        btn.classList.toggle('is-active', act);
+        btn.setAttribute('aria-pressed', String(act));
+      });
+    }
+
+    const analysis = exam
+      ? scoring.computeItemAnalysis(exam.sheets, exam.answerKey, { packetFilter: analysisPacketFilter })
+      : {
+          packetFilter: 'ALL',
+          sampleSize: 0,
+          items: [],
+          easiest: null,
+          hardest: null,
+          revisionItems: [],
+          tpMastery: { groups: [], weakestTp: null, studentWeakTps: {} },
+          remedialStudents: [],
+          enrichmentStudents: [],
+          remedialDetails: []
+        };
     const tbody = $('item-analysis-body');
     const remedialDiv = $('remedial-list');
     const enrichmentDiv = $('enrichment-list');
 
-    remedialDiv.innerHTML = analysis.remedialStudents.length
-      ? analysis.remedialStudents.map(s => `<span class="chip chip-rose">${reports.escapeHtml(s.studentName)} (${s.stats.finalGrade.toFixed(1)})</span>`).join('')
+    const remDetails = Array.isArray(analysis.remedialDetails) ? analysis.remedialDetails : [];
+    remedialDiv.innerHTML = remDetails.length
+      ? remDetails.map(({ sheet: s, weakTps }) => {
+          const weakHtml = (weakTps && weakTps.length > 0)
+            ? `<div class="remedial-tp-list">${weakTps.map(t => `<span class="remedial-tp-subchip">${reports.escapeHtml(t.label)} (${Number(t.pct).toFixed(0)}%)</span>`).join('')}</div>`
+            : '';
+          if (!weakHtml) {
+            return `<span class="chip chip-rose">${reports.escapeHtml(s.studentName)} (${s.stats.finalGrade.toFixed(1)})</span>`;
+          }
+          return `
+            <div class="remedial-student-block">
+              <strong style="font-size: 0.82rem; color: var(--rose-900);">${reports.escapeHtml(s.studentName)} (${s.stats.finalGrade.toFixed(1)})</strong>
+              ${weakHtml}
+            </div>
+          `;
+        }).join('')
       : '<span class="section-subtitle">Tidak ada siswa yang memerlukan remedial.</span>';
 
     enrichmentDiv.innerHTML = analysis.enrichmentStudents.length
       ? analysis.enrichmentStudents.map(s => `<span class="chip chip-emerald">${reports.escapeHtml(s.studentName)} (${s.stats.finalGrade.toFixed(1)})</span>`).join('')
       : '<span class="section-subtitle">Belum ada siswa tuntas.</span>';
 
+    // TP / KD Mastery section
+    const tpGroups = (analysis.tpMastery && Array.isArray(analysis.tpMastery.groups)) ? analysis.tpMastery.groups : [];
+    const tpSection = $('tp-mastery-section');
+    const tpList = $('tp-mastery-list');
+    if (tpSection && tpList) {
+      if (tpGroups.length === 0) {
+        tpSection.classList.add('hidden');
+        tpList.innerHTML = '';
+      } else {
+        tpSection.classList.remove('hidden');
+        tpList.innerHTML = tpGroups.map(g => {
+          const fillCls = g.avgPct < 50 ? 'is-low' : (g.avgPct < 75 ? 'is-warn' : '');
+          const badgeCls = g.status === 'Tuntas Klasikal' ? 'badge-emerald' : 'badge-amber';
+          return `
+            <div class="tp-mastery-card tabular">
+              <div class="tp-mastery-head">
+                <div>
+                  <strong style="color: var(--navy-900); font-size: 0.88rem;">${reports.escapeHtml(g.label)}</strong>
+                  <div class="section-subtitle" style="margin: 2px 0 0; font-size: 0.75rem;">${reports.escapeHtml(g.itemLabels.join(', '))}</div>
+                </div>
+                <span class="badge ${badgeCls}">${reports.escapeHtml(g.status)}</span>
+              </div>
+              <div class="tp-progress-track">
+                <div class="tp-progress-fill ${fillCls}" style="width: ${Math.min(100, Math.max(0, g.avgPct))}%;"></div>
+              </div>
+              <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--slate-600);">
+                <span>Rata-rata capaian: <strong style="color: var(--navy-900);">${Number(g.avgPct).toFixed(1)}%</strong></span>
+                <span>Tuntas KKTP: <strong>${g.passCount}/${analysis.sampleSize} (${g.passPct}%)</strong></span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    const weakest = analysis.tpMastery && analysis.tpMastery.weakestTp;
+    const weakEl = $('analysis-weakest-tp');
+    const weakDescEl = $('analysis-weakest-tp-desc');
+    if (weakEl && weakDescEl) {
+      if (weakest) {
+        weakEl.textContent = weakest.label;
+        weakDescEl.textContent = `Rata-rata ${Number(weakest.avgPct).toFixed(1)}% (${weakest.passCount}/${analysis.sampleSize} siswa tuntas KKTP)`;
+      } else {
+        weakEl.textContent = '-';
+        weakDescEl.textContent = 'Tambahkan tag TP/KD di editor kunci';
+      }
+    }
+
+    const revEl = $('analysis-revision-count');
+    const revDescEl = $('analysis-revision-desc');
+    if (revEl && revDescEl) {
+      if (analysis.sampleSize < 4 || analysis.items.length === 0) {
+        revEl.textContent = '-';
+        revDescEl.textContent = 'Butuh minimal 4 siswa terverifikasi';
+      } else {
+        const revItems = analysis.revisionItems || [];
+        revEl.textContent = `${revItems.length} Butir`;
+        revDescEl.textContent = revItems.length === 0
+          ? 'Semua butir memiliki daya pembeda ≥ 0,20'
+          : `Tinjau ulang: ${revItems.slice(0, 4).map(x => x.typeLabel).join(', ')}${revItems.length > 4 ? '…' : ''}`;
+      }
+    }
+
     if (analysis.items.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding: 28px;">Data belum mencukupi untuk analisis butir soal.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted" style="padding: 28px;">Data belum mencukupi untuk analisis butir soal.</td></tr>';
       $('analysis-easiest-num').textContent = '-';
       $('analysis-easiest-desc').textContent = 'Belum ada data cukup';
       $('analysis-hardest-num').textContent = '-';
@@ -2657,9 +3268,8 @@
       return;
     }
 
-    const totalVerified = exam.sheets.filter(s => s.verified).length;
     $('analysis-easiest-num').textContent = analysis.easiest.typeLabel || `Soal Nomor ${analysis.easiest.num}`;
-    $('analysis-easiest-desc').textContent = `Dijawab benar penuh oleh ${analysis.easiest.pctCorrect}% siswa (${analysis.easiest.correctCount} dari ${totalVerified} siswa)`;
+    $('analysis-easiest-desc').textContent = `Dijawab benar penuh oleh ${analysis.easiest.pctCorrect}% siswa (${analysis.easiest.correctCount} dari ${analysis.sampleSize} siswa)`;
     $('analysis-hardest-num').textContent = analysis.hardest.typeLabel || `Soal Nomor ${analysis.hardest.num}`;
     $('analysis-hardest-desc').textContent = `Hanya dijawab benar penuh oleh ${analysis.hardest.pctCorrect}% siswa (${analysis.hardest.wrongCount} siswa salah/parsial/kosong)`;
 
@@ -2667,15 +3277,52 @@
       const badgeCls = st.difficulty === 'Mudah'
         ? 'badge-emerald'
         : (st.difficulty === 'Sulit' ? 'badge-rose' : 'badge-blue');
+      const discBadgeCls = st.discrimination === null
+        ? 'badge-slate'
+        : (st.discrimination >= 0.4 ? 'badge-emerald' : (st.discrimination >= 0.3 ? 'badge-blue' : (st.discrimination >= 0.2 ? 'badge-amber' : 'badge-rose')));
+      const discTitle = st.discrimination === null
+        ? 'Minimal 4 siswa terverifikasi untuk 27% atas vs bawah'
+        : `Kelompok Atas (${st.groupSize} siswa): ${st.upperPct}% vs Bawah: ${st.lowerPct}%`;
+      const discHtml = st.discrimination === null
+        ? `<span class="badge ${discBadgeCls}" title="${discTitle}">Sampel &lt; 4</span>`
+        : `<span class="badge ${discBadgeCls}" title="${discTitle}">${Number(st.discrimination).toFixed(2)} · ${reports.escapeHtml(st.discriminationLabel)}${st.discriminationInverted ? ' (Terbalik)' : ''}</span>`;
+
+      let distHtml = '<span class="text-muted">-</span>';
+      if (st.distractors) {
+        if (st.distractors.mixedPacketKeys) {
+          distHtml = '<span class="badge badge-slate">Pilih filter Paket A / B</span>';
+        } else if (st.distractors.options && st.distractors.options.length > 0) {
+          const pills = st.distractors.options.map(o => {
+            const pCls = o.status === 'key'
+              ? 'dist-pill-key'
+              : (o.status === 'misleading' ? 'dist-pill-bad' : (o.status === 'effective' ? 'dist-pill-ok' : 'dist-pill-warn'));
+            const titleMap = {
+              key: 'Kunci jawaban',
+              effective: 'Pengecoh efektif (≥ 5%)',
+              'non-functional': 'Pengecoh kurang berfungsi (< 5%)',
+              misleading: 'Menyesatkan (dipilih lebih banyak dari kunci / ≥ 50%)'
+            };
+            return `<span class="dist-pill ${pCls}" title="${titleMap[o.status] || ''}">${reports.escapeHtml(o.opt)}: ${o.pct}%</span>`;
+          });
+          if (st.distractors.emptyCount > 0) {
+            pills.push(`<span class="dist-pill dist-pill-empty" title="Tidak dijawab">Kos: ${st.distractors.emptyPct}%</span>`);
+          }
+          distHtml = `<div class="dist-pills">${pills.join('')}</div>`;
+        }
+      }
+
       return `
         <tr>
           <td><strong>${reports.escapeHtml(st.typeLabel || `Soal #${st.num}`)}</strong></td>
+          <td>${st.tpTag ? `<span class="badge badge-slate">${reports.escapeHtml(st.tpTag)}</span>` : '<span class="text-muted">-</span>'}</td>
           <td class="text-emerald"><strong>${reports.escapeHtml(st.key)}</strong></td>
           <td class="text-center text-emerald"><strong>${st.correctCount}</strong></td>
           <td class="text-center text-rose"><strong>${st.wrongCount}</strong></td>
           <td class="text-center"><strong>${st.pctCorrect}%</strong></td>
           <td class="text-center text-muted">${st.pctWrong}%</td>
           <td><span class="badge ${badgeCls}">${st.difficulty}</span></td>
+          <td>${discHtml}</td>
+          <td>${distHtml}</td>
         </tr>
       `;
     }).join('');
@@ -2741,6 +3388,12 @@
         batchMode: batchSel ? batchSel.value : 'single',
         packetAssign: pktSel ? pktSel.value : 'A',
         roster: getExamRoster(exam)
+      });
+      return;
+    }
+    if (appState.currentReportType === 'analisis-soal') {
+      $('print-area').innerHTML = reports.buildReportHtml('analisis-soal', appState, {
+        packetFilter: analysisPacketFilter
       });
       return;
     }
@@ -2879,7 +3532,11 @@
     $('drawer-backdrop').addEventListener('click', closeMobileDrawer);
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeAllModals();
+      if (e.key === 'Escape') {
+        closeAllModals();
+        return;
+      }
+      handleReviewKeydown(e);
     });
 
     // Dashboard
@@ -3156,6 +3813,31 @@
       btn.addEventListener('click', () => switchQTypeSubTab(btn.dataset.qtype));
     });
 
+    // TP/KD Range Bar & per-item TP input wiring (Option C)
+    $('btn-apply-tp-range').addEventListener('click', () => applyTpTagRange(false));
+    $('btn-clear-tp-range').addEventListener('click', () => applyTpTagRange(true));
+    $('key-editor-fieldset').addEventListener('input', (e) => {
+      const tpIn = e.target.closest('[data-action="set-item-tp"]');
+      if (!tpIn) return;
+      const meta = QTYPE_ARRAY_MAP[tpIn.dataset.qtype];
+      const idx = parseInt(tpIn.dataset.idx, 10);
+      if (!meta || !Number.isFinite(idx) || !draftAnswerKey[meta.prop] || !draftAnswerKey[meta.prop][idx]) return;
+      draftAnswerKey[meta.prop][idx].tpTag = scoring.cleanTpTag(tpIn.value);
+      if (draftAnswerKey.packetMode === 'ab') scoring.syncPacketBStructure(draftAnswerKey);
+    });
+    $('key-editor-fieldset').addEventListener('change', (e) => {
+      const tpIn = e.target.closest('[data-action="set-item-tp"]');
+      if (!tpIn) return;
+      const meta = QTYPE_ARRAY_MAP[tpIn.dataset.qtype];
+      const idx = parseInt(tpIn.dataset.idx, 10);
+      if (!meta || !Number.isFinite(idx) || !draftAnswerKey[meta.prop] || !draftAnswerKey[meta.prop][idx]) return;
+      const cleaned = scoring.cleanTpTag(tpIn.value);
+      draftAnswerKey[meta.prop][idx].tpTag = cleaned;
+      tpIn.value = cleaned;
+      if (draftAnswerKey.packetMode === 'ab') scoring.syncPacketBStructure(draftAnswerKey);
+      refreshTpTagDatalist();
+    });
+
     // Bulk weights (shared across Packet A & B)
     const syncSharedAfterEdit = () => {
       if (draftAnswerKey.packetMode === 'ab') scoring.syncPacketBStructure(draftAnswerKey);
@@ -3427,13 +4109,21 @@
       if (delBtn) deleteSheet(delBtn.dataset.id);
     });
 
-    // Review workspace
+    // Review workspace & Fast Review controls
     $('select-student-review').addEventListener('change', () => {
       previewZoom = 1;
+      activeReviewCardKey = null;
       renderReviewWorkspace();
     });
     $('btn-rev-prev').addEventListener('click', () => stepReviewStudent(-1));
     $('btn-rev-next').addEventListener('click', () => stepReviewStudent(1));
+    $('rev-filter-unverified').addEventListener('change', () => {
+      reviewOnlyUnverified = Boolean($('rev-filter-unverified').checked);
+      populateReviewSelector();
+    });
+    $('btn-rev-filter-flagged').addEventListener('click', toggleReviewFlagFilter);
+    $('btn-rev-jump-flagged').addEventListener('click', jumpToNextFlaggedCard);
+    $('btn-rev-shortcuts-help').addEventListener('click', toggleShortcutsPanel);
     $('btn-empty-to-scan').addEventListener('click', () => switchTab('scan-jawaban'));
     $('btn-toggle-preview').addEventListener('click', () => $('review-preview-body').classList.toggle('is-collapsed'));
     $('btn-zoom-in').addEventListener('click', () => {
@@ -3493,74 +4183,29 @@
       showToast(`Paket lembar diubah ke Paket ${sheet.packet}.`);
     });
 
-    // Single-select OMR taps (PG, Benar/Salah, Menjodohkan)
+    // Single-select OMR taps (PG, Benar/Salah, Menjodohkan) + card focus activation
     const handleSingleOmrTap = (e) => {
       const btn = e.target.closest('[data-action="rev-single-pick"]');
-      if (!btn) return;
-      const exam = currentExam();
-      const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
-      if (!exam || !sheet) return;
-      const section = btn.dataset.section;
-      const qIdx = parseInt(btn.dataset.qidx, 10);
-      const val = btn.dataset.opt || '';
-      const key = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
-
-      let kObj, options;
-      if (section === 'pg') {
-        sheet.pgAnswers[qIdx] = val;
-        sheet.pgFlags[qIdx] = val ? 'ok' : 'empty';
-        kObj = key.pgKeys[qIdx];
-        options = scoring.getOptionLetters(key.optionsCount, 3, 5, 5);
-      } else if (section === 'benarSalah') {
-        sheet.benarSalahAnswers[qIdx] = val;
-        sheet.benarSalahFlags[qIdx] = val ? 'ok' : 'empty';
-        kObj = key.benarSalahKeys[qIdx];
-        options = ['B', 'S'];
-      } else if (section === 'menjodohkan') {
-        sheet.menjodohkanAnswers[qIdx] = val;
-        sheet.menjodohkanFlags[qIdx] = val ? 'ok' : 'empty';
-        kObj = key.menjodohkanKeys[qIdx];
-        options = scoring.getOptionLetters(key.menjodohkanOptionsCount, 2, 8, 5);
+      if (btn) {
+        applySingleOmrPick(btn.dataset.section, parseInt(btn.dataset.qidx, 10), btn.dataset.opt || '');
+        return;
       }
-
-      const card = document.querySelector(`[data-card-key="${section}-${qIdx}"]`);
-      const mark = section === 'pg' ? sheet.pgMarks[qIdx] : (section === 'benarSalah' ? sheet.benarSalahMarks[qIdx] : sheet.menjodohkanMarks[qIdx]);
-      if (card && kObj) {
-        card.className = singleCardStatusClass(kObj.key, val, val ? 'ok' : 'empty');
-        card.innerHTML = buildSingleOmrCardInner(section, kObj.num, qIdx, kObj.key, val, val ? 'ok' : 'empty', mark, options);
-      }
-      updateReviewLiveScoreDisplay(sheet);
-      persistState();
+      const card = e.target.closest('.rev-pg-card[data-rev-section]');
+      if (card) setActiveReviewCard(card, false);
     };
     ['rev-pg-grid', 'rev-bs-grid', 'rev-jodoh-grid'].forEach(id => {
       $(id).addEventListener('click', handleSingleOmrTap);
     });
 
-    // PG Kompleks multi-toggle taps
+    // PG Kompleks multi-toggle taps + card focus activation
     $('rev-pgk-grid').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action="rev-pgk-toggle"]');
-      if (!btn) return;
-      const exam = currentExam();
-      const sheet = exam && exam.sheets.find(s => s.id === activeReviewSheetId);
-      if (!exam || !sheet) return;
-      const effKey = scoring.resolveEffectiveAnswerKey(exam.answerKey, sheet.packet);
-      const qIdx = parseInt(btn.dataset.qidx, 10);
-      const opt = btn.dataset.opt;
-      const set = new Set(sheet.pgKompleksAnswers[qIdx] || []);
-      if (set.has(opt)) set.delete(opt);
-      else set.add(opt);
-      sheet.pgKompleksAnswers[qIdx] = Array.from(set).sort();
-      sheet.pgKompleksFlags[qIdx] = sheet.pgKompleksAnswers[qIdx].length > 0 ? 'ok' : 'empty';
-
-      const kObj = effKey.pgKompleksKeys[qIdx];
-      const pgkOpts = scoring.getOptionLetters(effKey.pgKompleksOptionsCount, 3, 6, 5);
-      const card = $('rev-pgk-grid').querySelector(`[data-pgk-card="${qIdx}"]`);
-      if (card && kObj) {
-        card.className = pgkCardStatusClass(kObj, sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx], effKey.pgKompleksScoring);
-        card.innerHTML = buildPgkCardInner(kObj, qIdx, sheet.pgKompleksAnswers[qIdx], sheet.pgKompleksFlags[qIdx], sheet.pgKompleksMarks[qIdx], pgkOpts, effKey.pgKompleksScoring);
+      if (btn) {
+        togglePgkReviewOption(parseInt(btn.dataset.qidx, 10), btn.dataset.opt);
+        return;
       }
-      updateReviewLiveScoreDisplay(sheet);
-      persistState();
+      const card = e.target.closest('.rev-pg-card[data-rev-section]');
+      if (card) setActiveReviewCard(card, false);
     });
 
     // Isian Singkat review handlers
@@ -3671,7 +4316,19 @@
       showToast(`Rekomendasi skor Essay #${eObj.num}: ${evalRes.recommendedScore} / ${eObj.maxScore}`);
     });
 
-    $('btn-verify-student').addEventListener('click', confirmAndVerifyStudent);
+    $('btn-verify-student').addEventListener('click', () => confirmAndVerifyStudent(false));
+    $('btn-verify-next-student').addEventListener('click', () => confirmAndVerifyStudent(true));
+
+    // Analisis Soal packet filter
+    $('analysis-packet-filter-bar').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-analysis-packet]');
+      if (!btn) return;
+      const pkt = btn.dataset.analysisPacket;
+      if (pkt === 'ALL' || pkt === 'A' || pkt === 'B') {
+        analysisPacketFilter = pkt;
+        renderItemAnalysis();
+      }
+    });
 
     // Calibration modal drag handlers
     const calCanvas = $('calibration-canvas');
@@ -3751,9 +4408,15 @@
     initUI();
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot);
-  } else {
-    boot();
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { resolveFastReviewShortcut };
   }
-})(window);
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', boot);
+    } else {
+      boot();
+    }
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
