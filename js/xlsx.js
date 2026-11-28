@@ -51,14 +51,19 @@
       } else if (cp < 0x800) {
         out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
       } else if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < s.length) {
-        const next = s.charCodeAt(++i);
-        cp = 0x10000 + (((cp & 0x3ff) << 10) | (next & 0x3ff));
-        out.push(
-          0xf0 | (cp >> 18),
-          0x80 | ((cp >> 12) & 0x3f),
-          0x80 | ((cp >> 6) & 0x3f),
-          0x80 | (cp & 0x3f)
-        );
+        const next = s.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i++;
+          cp = 0x10000 + (((cp & 0x3ff) << 10) | (next & 0x3ff));
+          out.push(
+            0xf0 | (cp >> 18),
+            0x80 | ((cp >> 12) & 0x3f),
+            0x80 | ((cp >> 6) & 0x3f),
+            0x80 | (cp & 0x3f)
+          );
+        } else {
+          out.push(0xef, 0xbf, 0xbd);
+        }
       } else {
         out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
       }
@@ -379,10 +384,15 @@
     let sumTotal = 0;
     let passCount = 0;
 
+    const finiteNum = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : 0;
+    };
+
     verified.forEach((s, i) => {
       const st = s.stats || {};
-      const finalGrade = Number(Number(st.finalGrade || 0).toFixed(1));
-      const totalScore = Number(Number(st.totalScore || 0).toFixed(2));
+      const finalGrade = Number(finiteNum(st.finalGrade).toFixed(1));
+      const totalScore = Number(finiteNum(st.totalScore).toFixed(2));
       const pass = finalGrade >= kktp;
       sumGrade += finalGrade;
       sumTotal += totalScore;
@@ -396,15 +406,15 @@
       ];
       if (isMultiPacket) row.push(s.packet === 'B' ? 'B' : 'A');
       row.push(
-        Number(st.correct || 0),
-        Number(st.wrong || 0),
-        Number(st.empty || 0),
-        Number(st.pgScore || 0),
-        Number(st.pgKompleksScore || 0),
-        Number(st.benarSalahScore || 0),
-        Number(st.menjodohkanScore || 0),
-        Number(st.isianSingkatScore || 0),
-        Number(st.essayScore || 0),
+        finiteNum(st.correct),
+        finiteNum(st.wrong),
+        finiteNum(st.empty),
+        finiteNum(st.pgScore),
+        finiteNum(st.pgKompleksScore),
+        finiteNum(st.benarSalahScore),
+        finiteNum(st.menjodohkanScore),
+        finiteNum(st.isianSingkatScore),
+        finiteNum(st.essayScore),
         totalScore,
         finalGrade,
         pass ? 'Tuntas' : 'Belum Tuntas'
@@ -447,17 +457,23 @@
           it.typeLabel || `Soal #${it.num}`,
           it.tpTag || '-',
           it.key || '-',
-          Number(it.correctCount || 0),
-          Number(it.wrongCount || 0),
-          Number(it.pctCorrect || 0),
+          finiteNum(it.correctCount),
+          finiteNum(it.wrongCount),
+          finiteNum(it.pctCorrect),
           it.difficulty || '-',
-          it.discrimination === null ? '-' : Number(it.discrimination),
+          it.discrimination === null ? '-' : finiteNum(it.discrimination),
           it.discriminationLabel ? `${it.discriminationLabel}${it.discriminationInverted ? ' (Terbalik)' : ''}` : '-',
           distText
         ]);
       });
     } else {
       analysisRows.push(['Belum ada data analisis butir soal objektif.']);
+    }
+    const activePacketTag = isMultiPacket && (packetFilter === 'A' || packetFilter === 'B')
+      ? `Filter Paket: Paket ${packetFilter} (Sampel: ${analysis.sampleSize} siswa terverifikasi)`
+      : null;
+    if (activePacketTag) {
+      analysisRows.push(['Catatan Filter', activePacketTag]);
     }
 
     // Sheet 3: Ketuntasan TP-KD
@@ -469,15 +485,18 @@
         tpRows.push([
           g.label,
           (g.itemLabels || []).join(', '),
-          Number(g.itemCount || 0),
-          Number(Number(g.avgPct || 0).toFixed(1)),
+          finiteNum(g.itemCount),
+          Number(finiteNum(g.avgPct).toFixed(1)),
           `${g.passCount}/${analysis.sampleSize}`,
-          Number(g.passPct || 0),
+          finiteNum(g.passPct),
           g.status || '-'
         ]);
       });
     } else {
       tpRows.push(['Belum ada soal yang diberi tag TP/KD.']);
+    }
+    if (activePacketTag) {
+      tpRows.push(['Catatan Filter', activePacketTag]);
     }
 
     return buildWorkbookBytes([

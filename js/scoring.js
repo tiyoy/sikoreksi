@@ -810,8 +810,8 @@
       ? allVerified
       : allVerified.filter(s => (s.packet === 'B' ? 'B' : 'A') === packetFilter);
 
-    const remedialStudents = verified.filter(s => (s.stats ? s.stats.finalGrade : 0) < kktp);
-    const enrichmentStudents = verified.filter(s => (s.stats ? s.stats.finalGrade : 0) >= kktp);
+    const remedialStudents = verified.filter(s => Number((s.stats && s.stats.finalGrade) || 0) < kktp);
+    const enrichmentStudents = verified.filter(s => Number((s.stats && s.stats.finalGrade) || 0) >= kktp);
 
     const pgKeys = Array.isArray(key.pgKeys) ? key.pgKeys : [];
     const pgkKeys = Array.isArray(key.pgKompleksKeys) ? key.pgKompleksKeys : [];

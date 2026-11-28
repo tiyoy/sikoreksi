@@ -279,3 +279,41 @@ test('v3.4 review regression: null answerKey/kktp safety, unrelated fallback pre
   assert.equal(erpor.kind, 'faq');
   assert.equal(erpor.topicId, 'copy-erapor', `Expected copy-erapor for typo "erpor", got ${erpor.topicId}`);
 });
+
+test('v3.5 minor polish: live enrichment, berapa persen tuntas, null sheet safety, and unnamed roster fallback', () => {
+  const assistant = require('../js/assistant.js');
+  const store = require('../js/store.js');
+  const sample = store.createSampleState();
+  const bio = store.getActiveExam(sample);
+  const ctx = { activeTab: 'analisis-soal', state: sample, exam: bio, roster: sample.rosters[0] };
+
+  // Enrichment query lists passing students (>= KKTP), not failing remedial students
+  const enr = assistant.answerQuestion('siapa siswa pengayaan sekarang?', ctx);
+  assert.equal(enr.kind, 'live-context');
+  assert.equal(enr.topicId, 'live-enrichment');
+  const enrText = [enr.summary, ...enr.steps].join(' ');
+  assert.ok(enrText.includes('Ahmad Fauzi') && enrText.includes('Dina Maharani'), 'Must list passing enrichment students');
+  assert.equal(enrText.includes('Eko Prasetyo'), false, 'Must not list failing student under enrichment');
+
+  // "berapa persen tuntas sekarang?" routes to live-grades
+  const pct = assistant.answerQuestion('berapa persen tuntas sekarang?', ctx);
+  assert.equal(pct.kind, 'live-context');
+  assert.equal(pct.topicId, 'live-grades');
+  assert.ok([pct.summary, ...pct.steps].join(' ').includes('60%'));
+
+  // Null element in sheets must not crash getSuggestedQuestions
+  const sug = assistant.getSuggestedQuestions('dashboard', {
+    exam: { sheets: [null, { verified: false }] }
+  });
+  assert.ok(Array.isArray(sug) && sug.length >= 4);
+
+  // Roster without className falls back to "Kelas" instead of "undefined"
+  const miss = assistant.answerQuestion('siapa yang belum mengumpulkan sekarang?', {
+    activeTab: 'dashboard',
+    exam: bio,
+    roster: { id: 'r_anon', className: '', students: [{ absen: 9, name: 'Gita' }] }
+  });
+  assert.equal(miss.kind, 'live-context');
+  assert.equal(miss.title.includes('undefined'), false);
+  assert.ok(miss.title.includes('Kelas'));
+});

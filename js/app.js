@@ -38,6 +38,7 @@
   let liveLjkTimer = null;
   let assistantInitialized = false;
   let assistantTypingTimer = null;
+  let pendingAssistantReply = null;
 
   let calState = {
     sheetId: null,
@@ -3574,7 +3575,11 @@
     a.download = `Laporan_SIKOREKSI_${safeSubj}.xlsx`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('Workbook Excel (.XLSX) 3 sheet berhasil diunduh!');
+    const isMultiPkt = Boolean(exam.answerKey && exam.answerKey.packetMode === 'ab');
+    const pktLabel = isMultiPkt && (analysisPacketFilter === 'A' || analysisPacketFilter === 'B')
+      ? ` (Filter Analisis: Paket ${analysisPacketFilter})`
+      : '';
+    showToast(`Workbook Excel (.XLSX) 3 sheet berhasil diunduh${pktLabel}!`);
   }
 
   function exportToExcelCSV() {
@@ -3613,7 +3618,9 @@
       ta.style.top = '-9999px';
       ta.style.left = '-9999px';
       document.body.appendChild(ta);
+      if (typeof ta.focus === 'function') ta.focus({ preventScroll: true });
       ta.select();
+      if (typeof ta.setSelectionRange === 'function') ta.setSelectionRange(0, text.length);
       const ok = document.execCommand && document.execCommand('copy');
       document.body.removeChild(ta);
       return Boolean(ok);
@@ -3806,6 +3813,7 @@
     updateDashboard();
     preparePrintReport(appState.currentReportType || 'daftar-nilai');
     updateStorageStatusUI();
+    refreshAssistantSuggestions();
   }
 
   function bindEvents() {
@@ -3995,6 +4003,8 @@
             }
             if (appState.activeExamId === targetId) {
               appState.activeExamId = appState.exams[0].id;
+              analysisPacketFilter = 'ALL';
+              stashedPacketB = null;
             }
             activeReviewSheetId = null;
             persistState();
@@ -4868,6 +4878,7 @@
       clearTimeout(assistantTypingTimer);
       assistantTypingTimer = null;
     }
+    pendingAssistantReply = null;
     const host = $('assistant-messages');
     if (!host || !assistant) return;
     host.innerHTML = '';
@@ -4898,6 +4909,7 @@
       clearTimeout(assistantTypingTimer);
       assistantTypingTimer = null;
     }
+    pendingAssistantReply = null;
     const host = $('assistant-messages');
     if (host) {
       host.querySelectorAll('[data-assistant-typing="1"]').forEach(el => el.remove());
@@ -4933,6 +4945,11 @@
     if (host) {
       host.querySelectorAll('[data-assistant-typing="1"]').forEach(el => el.remove());
     }
+    if (pendingAssistantReply) {
+      const flushed = pendingAssistantReply;
+      pendingAssistantReply = null;
+      appendAssistantBotMessage(flushed);
+    }
 
     appendAssistantUserMessage(text);
     const reply = assistant.answerQuestion(text, buildAssistantContext());
@@ -4944,6 +4961,7 @@
       return;
     }
 
+    pendingAssistantReply = reply;
     const typingRow = document.createElement('div');
     typingRow.className = 'chat-row chat-row-bot';
     typingRow.setAttribute('data-assistant-typing', '1');
@@ -4953,6 +4971,7 @@
 
     assistantTypingTimer = setTimeout(() => {
       assistantTypingTimer = null;
+      pendingAssistantReply = null;
       typingRow.remove();
       appendAssistantBotMessage(reply);
       refreshAssistantSuggestions();

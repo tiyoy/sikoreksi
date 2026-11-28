@@ -784,3 +784,20 @@ test('v3 Phase 3: cleanTpTag trims trailing space after 80-char slice and comput
   assert.equal(res.items[0].discrimination, 0);
   assert.equal(Object.is(res.items[0].discrimination, -0), false, 'Discrimination index must never be negative zero (-0)');
 });
+
+test('v3.5 minor polish: computeItemAnalysis treats partial stats:{} without finalGrade as 0 in remedial/enrichment classification', () => {
+  const key = {
+    kktp: 75,
+    pgKeys: [{ num: 1, key: 'A', weight: 1 }],
+    pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [], essayKeys: []
+  };
+  const sheets = [
+    { id: 's1', verified: true, studentName: 'Parsial', pgAnswers: [''], stats: {} },
+    { id: 's2', verified: true, studentName: 'Tuntas', pgAnswers: ['A'], stats: { finalGrade: 100 } }
+  ];
+  const res = scoring.computeItemAnalysis(sheets, key);
+  assert.equal(res.remedialStudents.length, 1, 'Sheet with empty stats:{} must be classified as remedial (< 75)');
+  assert.equal(res.remedialStudents[0].studentName, 'Parsial');
+  assert.equal(res.enrichmentStudents.length, 1);
+  assert.equal(res.enrichmentStudents[0].studentName, 'Tuntas');
+});

@@ -273,4 +273,4 @@ Seluruh logika inti (OMR Homography 3×3 & Auto-ID, penilaian 6 tipe soal & Mult
 node --test tests/*.test.mjs
 ```
 
-Cakupan pengujian saat ini: **81 tes otomatis** di 8 berkas suite (`scoring`, `omr`, `pdf-extract`, `reports`, `xlsx`, `store`, `assistant`, dan `offline-audit`).
+Cakupan pengujian saat ini: **85 tes otomatis** di 8 berkas suite (`scoring`, `omr`, `pdf-extract`, `reports`, `xlsx`, `store`, `assistant`, dan `offline-audit`).

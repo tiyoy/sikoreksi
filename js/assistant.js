@@ -921,7 +921,7 @@
     const list = TAB_SUGGESTIONS[key].slice();
     const exam = context && context.exam;
     if (exam && Array.isArray(exam.sheets)) {
-      const unverified = exam.sheets.filter(s => !s.verified).length;
+      const unverified = exam.sheets.filter(s => s && !s.verified).length;
       if (unverified > 0 && key !== 'pemeriksaan' && !list.includes('Berapa lembar yang belum diverifikasi?')) {
         list[list.length - 1] = 'Berapa lembar yang belum diverifikasi?';
       }
@@ -1098,14 +1098,15 @@
         : [];
       const steps = missing.slice(0, 8).map(st => `#${String(st.absen).padStart(2, '0')} ${st.name}${st.nisn ? ` (NISN: ${st.nisn})` : ''}`);
       if (missing.length > 8) steps.push(`...dan ${missing.length - 8} siswa lainnya.`);
+      const rosterName = roster.className || 'Kelas';
       return {
         kind: 'live-context',
         topicId: 'live-missing',
         category: 'Pantauan Roster Kelas',
-        title: `Siswa Belum Mengumpulkan (${roster.className})`,
+        title: `Siswa Belum Mengumpulkan (${rosterName})`,
         summary: missing.length > 0
-          ? `Terdapat ${missing.length} dari ${(roster.students || []).length} siswa di Roster ${roster.className} yang belum dipindai / belum mengumpulkan.`
-          : `Seluruh ${(roster.students || []).length} siswa di Roster ${roster.className} sudah mengumpulkan dan tercatat!`,
+          ? `Terdapat ${missing.length} dari ${(roster.students || []).length} siswa di Roster ${rosterName} yang belum dipindai / belum mengumpulkan.`
+          : `Seluruh ${(roster.students || []).length} siswa di Roster ${rosterName} sudah mengumpulkan dan tercatat!`,
         steps,
         tip: missing.length > 0 ? 'Anda dapat mencetak LJK susulan atau menambah nilai manual bila siswa mengumpulkan terpisah.' : null,
         actions: [{ label: 'Buka Hasil Nilai', actionType: 'switch-tab', target: 'hasil-nilai' }],
@@ -1114,8 +1115,51 @@
       };
     }
 
-    // 4. Live Remedial Students
-    if (/\b(remedial|remidi|remed|pengayaan|dibawah\s+kktp|di\s+bawah\s+kktp|tidak\s+tuntas|belum\s+tuntas)\b/.test(rawLower)) {
+    // 4a. Live Enrichment Students (asked specifically about pengayaan)
+    if (/\bpengayaan\b/.test(rawLower) && !/\b(remedial|remidi|remed|belum\s+tuntas|tidak\s+tuntas)\b/.test(rawLower)) {
+      if (verified.length === 0) {
+        return {
+          kind: 'live-context',
+          topicId: 'live-enrichment',
+          category: 'Rekomendasi Pengayaan',
+          title: `Daftar Pengayaan — ${examLabel}`,
+          summary: `Belum ada lembar terverifikasi pada ${examLabel}, sehingga daftar siswa pengayaan (>= KKTP ${kktp}) belum tersedia.`,
+          steps: [],
+          tip: 'Verifikasi lembar siswa di tab Pemeriksaan Otomatis agar rekomendasi pengayaan otomatis terbentuk.',
+          actions: [{ label: 'Buka Pemeriksaan Otomatis', actionType: 'switch-tab', target: 'pemeriksaan' }],
+          followUps: ['Berapa lembar yang belum diverifikasi?', 'Status ujian saya sekarang?'],
+          confidence: 0.95
+        };
+      }
+      const analysis = scoringMod && typeof scoringMod.computeItemAnalysis === 'function'
+        ? scoringMod.computeItemAnalysis(sheets, exam.answerKey)
+        : null;
+      const enrList = analysis && Array.isArray(analysis.enrichmentStudents)
+        ? analysis.enrichmentStudents
+        : verified.filter(s => Number((s.stats && s.stats.finalGrade) || 0) >= kktp);
+      const steps = enrList.slice(0, 8).map(s => {
+        const g = Number((s && s.stats && s.stats.finalGrade) || 0).toFixed(1);
+        return `${s.studentName || 'Siswa'} (Nilai ${g})`;
+      });
+      if (enrList.length > 8) steps.push(`...dan ${enrList.length - 8} siswa pengayaan lainnya.`);
+      return {
+        kind: 'live-context',
+        topicId: 'live-enrichment',
+        category: 'Rekomendasi Pengayaan',
+        title: `Siswa Pengayaan (>= KKTP ${kktp}) — ${examLabel}`,
+        summary: enrList.length > 0
+          ? `Ada ${enrList.length} dari ${verified.length} siswa terverifikasi yang tuntas KKTP (>= ${kktp}) dan siap mengikuti program pengayaan.`
+          : `Belum ada siswa yang mencapai KKTP ${kktp} pada ${examLabel}.`,
+        steps,
+        tip: 'Siswa pengayaan dapat diberikan soal HOTS atau proyek pendalaman materi.',
+        actions: [{ label: 'Buka Analisis Soal', actionType: 'switch-tab', target: 'analisis-soal' }],
+        followUps: ['Siapa saja siswa remedial sekarang?', 'Berapa rata-rata nilai kelas sekarang?', 'Cara unduh Excel .xlsx 3 sheet?'],
+        confidence: 0.97
+      };
+    }
+
+    // 4b. Live Remedial Students
+    if (/\b(remedial|remidi|remed|dibawah\s+kktp|di\s+bawah\s+kktp|tidak\s+tuntas|belum\s+tuntas)\b/.test(rawLower)) {
       if (verified.length === 0) {
         return {
           kind: 'live-context',
@@ -1262,8 +1306,8 @@
       };
     }
 
-    // 7. Live Class Grades / Average
-    if (/\b(rata[\s-]*rata|tertinggi|terendah|persentase\s+tuntas|ketuntasan\s+kelas|berapa\s+nilai|rekap\s+nilai)\b/.test(rawLower)) {
+    // 7. Live Class Grades / Average & Pass Rate
+    if (/\b(rata[\s-]*rata|tertinggi|terendah|persen\s+tuntas|persentase\s+(?:tuntas|ketuntasan)|ketuntasan\s+kelas|berapa\s+nilai|rekap\s+nilai)\b/.test(rawLower)) {
       if (verified.length === 0 || !scoringMod) {
         return {
           kind: 'live-context',

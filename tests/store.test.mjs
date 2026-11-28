@@ -388,17 +388,19 @@ test('v3 Phase 3: exportSingleExamPackage and importSingleExamPackage support MG
   assert.equal(fullPkg.includeSheets, true);
   assert.equal(fullPkg.exam.sheets.length, 5);
 
-  // Import into a different teacher's device (no matching roster) -> new unique ID, rosterId cleared
+  // Import into a different teacher's device (no matching roster) -> new unique ID, rosterId & sheet.rosterStudentId cleared
   const imp1 = store.importSingleExamPackage(fullPkg, []);
   assert.ok(imp1 && imp1.exam);
   assert.notEqual(imp1.exam.id, bio.id);
   assert.equal(imp1.exam.rosterId, null, 'Foreign rosterId must be cleared on import');
+  assert.equal(imp1.exam.sheets.every(s => s.rosterStudentId === null), true, 'Foreign sheet.rosterStudentId must be cleared when exam.rosterId is cleared');
   assert.equal(imp1.sheetsCount, 5);
   assert.equal(imp1.exam.sheets[0].stats.finalGrade, 100);
 
-  // Import when matching roster exists locally -> preserves rosterId
+  // Import when matching roster exists locally -> preserves rosterId & sheet.rosterStudentId
   const imp2 = store.importSingleExamPackage(fullPkg, sample.rosters);
   assert.equal(imp2.exam.rosterId, bio.rosterId);
+  assert.equal(imp2.exam.sheets[0].rosterStudentId, bio.sheets[0].rosterStudentId);
   assert.notEqual(imp2.exam.id, imp1.exam.id);
 
   // Import also accepts bare v2/v3 backup or single exam object, and rejects garbage

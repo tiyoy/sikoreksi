@@ -1840,6 +1840,7 @@ img {
 
 .chip-rose { background: var(--rose-100); color: var(--rose-900); }
 .chip-emerald { background: var(--emerald-100); color: var(--emerald-900); }
+.chip-amber { background: var(--amber-100); color: var(--amber-900); }
 
 /* =========================================================
    LAPORAN & PENGATURAN
@@ -2966,6 +2967,16 @@ img {
 [data-theme="dark"] .ink-rose,
 [data-theme="dark"] .ink-rose-strong { color: #fda4af; }
 [data-theme="dark"] .ink-muted { color: #94a3b8; }
+[data-theme="dark"] .text-emerald { color: #34d399; }
+[data-theme="dark"] .text-rose { color: #fb7185; }
+[data-theme="dark"] .chip-amber { background: #3b2a0c; color: #fde68a; }
+[data-theme="dark"] .max-score-pill {
+  background: #132844;
+  border-color: #2c4a72;
+  color: #f8fafc;
+}
+[data-theme="dark"] .max-score-pill span { color: #94a3b8; }
+[data-theme="dark"] .max-score-pill strong { color: #6ee7b7; }
 
 [data-theme="dark"] body {
   background: var(--bg-page);
@@ -3051,6 +3062,11 @@ img {
   background: #162338;
   border-color: #293952;
   color: #f1f5f9;
+}
+
+[data-theme="dark"] .draft-card.is-active-exam {
+  border-color: #10b981;
+  background: #0f2922;
 }
 
 [data-theme="dark"] .essay-rubric-box,
@@ -3314,7 +3330,7 @@ img {
 .assistant-head {
   background: linear-gradient(135deg, var(--navy-900), var(--navy-800));
   color: #ffffff;
-  padding: 12px 14px;
+  padding: max(12px, env(safe-area-inset-top)) 14px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;

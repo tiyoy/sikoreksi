@@ -397,3 +397,22 @@ test('v3.4 review regression: Assistant stacking z-index, 44px touch targets, mo
   // Important #7: Compact mobile header below 480px so brand title is never crushed
   assert.match(css, /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*?#mobile-net-text\s*\{\s*display:\s*none;/, 'Must hide #mobile-net-text on <= 480px screens so SIKOREKSI title stays intact');
 });
+
+test('v3.5 minor polish: Dark Mode polish (.chip-amber, .max-score-pill, active draft border, text-emerald/rose), iOS copy/safe-area, rapid chat flush, and delete-exam filter reset', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css/styles.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const storeJs = fs.readFileSync(path.join(ROOT, 'js/store.js'), 'utf8');
+
+  assert.match(css, /\.chip-amber\s*\{/, 'Missing .chip-amber CSS rule');
+  assert.match(css, /\[data-theme="dark"\]\s+\.draft-card\.is-active-exam/, 'Missing Dark Mode active draft border override');
+  assert.match(css, /\[data-theme="dark"\]\s+\.max-score-pill/, 'Missing Dark Mode .max-score-pill override');
+  assert.match(css, /\[data-theme="dark"\]\s+\.text-emerald/, 'Missing Dark Mode .text-emerald contrast override');
+  assert.match(css, /\[data-theme="dark"\]\s+\.text-rose/, 'Missing Dark Mode .text-rose contrast override');
+  assert.match(css, /\.assistant-head\s*\{[^}]*env\(safe-area-inset-top\)/, '.assistant-head should respect iOS safe-area-inset-top');
+
+  assert.match(appJs, /ta\.setSelectionRange\(0,\s*text\.length\)/, 'copyTextToClipboard should call setSelectionRange for iOS Safari');
+  assert.match(appJs, /function initUI\(\)\s*\{[\s\S]*?refreshAssistantSuggestions\(\);/, 'initUI should refresh assistant quick chips after state changes');
+  assert.match(appJs, /pendingAssistantReply/, 'handleAssistantSubmit should flush pendingAssistantReply on rapid double-submit');
+  assert.match(appJs, /exam-delete[\s\S]*?analysisPacketFilter\s*=\s*'ALL';/, 'Deleting active exam must reset analysisPacketFilter to ALL');
+  assert.match(storeJs, /\.slice\(0,\s*80\)\.trim\(\)/, 'store.js fallback cleanTpTag must trim trailing space after 80-char slice');
+});

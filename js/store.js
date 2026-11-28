@@ -64,7 +64,7 @@
   function cleanTpTag(raw) {
     const sc = getScoring();
     if (sc && typeof sc.cleanTpTag === 'function') return sc.cleanTpTag(raw);
-    return String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    return String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 80).trim();
   }
 
   function createDefaultAnswerKey() {
@@ -1201,6 +1201,11 @@
     normalized.createdAt = now;
     normalized.updatedAt = now;
     normalized.rosterId = (normalized.rosterId && rosterIds.has(normalized.rosterId)) ? normalized.rosterId : null;
+    if (!normalized.rosterId && Array.isArray(normalized.sheets)) {
+      normalized.sheets.forEach(s => {
+        if (s && typeof s === 'object') s.rosterStudentId = null;
+      });
+    }
 
     return {
       exam: normalized,

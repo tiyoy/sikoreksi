@@ -176,3 +176,43 @@ print(json.dumps(names))
   assert.ok(emoji.length <= 31, `Expected <= 31 code units, got ${emoji.length}`);
   assert.equal(/[\uD800-\uDFFF]/.test(emoji), false, 'Must not emit lone UTF-16 surrogate in sheet name');
 });
+
+test('v3.5 minor polish: buildExamWorkbookBytes labels active packetFilter on Sheets 2-3 and guards non-finite stats', () => {
+  const xlsx = require('../js/xlsx.js');
+  const store = require('../js/store.js');
+  const sample = store.createSampleState();
+  const exam = JSON.parse(JSON.stringify(store.getActiveExam(sample)));
+  exam.answerKey.packetMode = 'ab';
+  exam.answerKey.packetB = JSON.parse(JSON.stringify({
+    pgKeys: exam.answerKey.pgKeys,
+    pgKompleksKeys: [], benarSalahKeys: [], menjodohkanKeys: [], isianSingkatKeys: [],
+    essayKeys: exam.answerKey.essayKeys
+  }));
+  exam.sheets[0].packet = 'A';
+  exam.sheets[0].stats.pgScore = 'corrupt';
+  exam.sheets[0].stats.finalGrade = 'NaN_val';
+  exam.sheets[1].packet = 'B';
+
+  const bytes = xlsx.buildExamWorkbookBytes(exam, { packetFilter: 'A' });
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sikoreksi-xlsx-min-'));
+  try {
+    const f = path.join(tmpDir, 'pkt.xlsx');
+    fs.writeFileSync(f, bytes);
+    const py = `
+import sys, zipfile, json
+with zipfile.ZipFile(sys.argv[1], 'r') as zf:
+    assert zf.testzip() is None
+    print(json.dumps({
+      's1': zf.read('xl/worksheets/sheet1.xml').decode('utf-8'),
+      's2': zf.read('xl/worksheets/sheet2.xml').decode('utf-8'),
+      's3': zf.read('xl/worksheets/sheet3.xml').decode('utf-8')
+    }))
+`;
+    const out = JSON.parse(execFileSync('python', ['-c', py, f], { encoding: 'utf8' }));
+    assert.equal(out.s1.includes('NaN'), false, 'Sheet 1 must never emit NaN on malformed stats');
+    assert.ok(out.s2.includes('Filter Paket: Paket A'), 'Sheet 2 must label active packetFilter');
+    assert.ok(out.s3.includes('Filter Paket: Paket A'), 'Sheet 3 must label active packetFilter');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
