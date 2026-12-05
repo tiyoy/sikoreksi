@@ -3825,7 +3825,6 @@
       });
     });
     $('mobile-menu-btn').addEventListener('click', openMobileDrawer);
-    $('bottom-menu-btn').addEventListener('click', openMobileDrawer);
     $('close-sidebar-btn').addEventListener('click', closeMobileDrawer);
     $('drawer-backdrop').addEventListener('click', closeMobileDrawer);
 

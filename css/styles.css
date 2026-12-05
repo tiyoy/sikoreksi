@@ -3193,6 +3193,49 @@ img {
   outline-color: #34d399;
 }
 
+/* Dark Mode contrast fixes: bottom nav, detail metadata & secondary text */
+[data-theme="dark"] .bottom-nav-btn {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .bottom-nav-btn.is-active {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+}
+
+[data-theme="dark"] .detail-meta-grid {
+  background: #0f172a;
+  border-color: #293952;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .detail-meta-item span,
+[data-theme="dark"] .draft-meta-row,
+[data-theme="dark"] .weight-inline,
+[data-theme="dark"] .tp-range-num-wrap,
+[data-theme="dark"] .tp-tag-inline-wrap span,
+[data-theme="dark"] .grade-mobile-stats span,
+[data-theme="dark"] .empty-state,
+[data-theme="dark"] .text-muted {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .checkbox-row,
+[data-theme="dark"] .upload-tile p {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .upload-tile h3,
+[data-theme="dark"] .pg-key-num,
+[data-theme="dark"] .progress-head {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .kpi-value-emerald { color: #34d399; }
+[data-theme="dark"] .kpi-value-rose { color: #fb7185; }
+[data-theme="dark"] .field-error { color: #fda4af; }
+[data-theme="dark"] .validation-link { color: #fda4af; }
+
 /* Keep paper LJK & printable report previews true-to-paper white even in Dark Mode */
 [data-theme="dark"] .report-doc,
 [data-theme="dark"] .report-ljk,
@@ -3216,6 +3259,11 @@ img {
 [data-theme="dark"] .report-doc .report-section-title,
 [data-theme="dark"] .report-doc .report-rec-box {
   color: #0f172a;
+}
+
+[data-theme="dark"] .report-doc .text-muted,
+[data-theme="dark"] .report-ljk .text-muted {
+  color: var(--slate-500);
 }
 
 /* =========================================================
